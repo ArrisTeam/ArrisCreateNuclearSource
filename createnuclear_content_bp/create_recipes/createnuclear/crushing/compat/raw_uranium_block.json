@@ -1,0 +1,1 @@
+{"id":"createnuclear:crushing/compat/raw_uranium_block","type":"create:crushing","ingredients":[{"item":"createnuclear:raw_uranium_block"}],"results":[{"item":"create:crushed_raw_uranium","count":9},{"item":"create:experience_nugget","count":9,"chance":0.75}],"processingTime":400}

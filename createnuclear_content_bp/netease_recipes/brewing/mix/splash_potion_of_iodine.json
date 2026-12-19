@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_brewing_mix":{"description":{"identifier":"createnuclear:brewing_mix_splash_potion_of_iodine"},"tags":["brewing_stand"],"input":"minecraft:splash_potion:4","reagent":"minecraft:dried_kelp","output":"createnuclear:splash_potion_of_iodine"}}

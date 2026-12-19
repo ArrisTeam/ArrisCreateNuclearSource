@@ -1,0 +1,1 @@
+{"id":"createnuclear:compacting/uranium_fluid_to_yellowcake","type":"create:compacting","fluidIngredients":[{"fluid":"createnuclear:uranium","amount":100}],"results":[{"item":"createnuclear:yellowcake"}]}

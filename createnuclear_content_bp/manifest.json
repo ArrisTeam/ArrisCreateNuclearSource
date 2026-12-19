@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "机械动力：原子核动 前置",
+    "description": "机械动力：原子核动 前置行为包（全部内容；依赖 棱花Arris-机械动力 主包）。移植自 Create Nuclear Team 的 JE 模组 Create Nuclear（github.com/Create-Nuclear-Team/CreateNuclearForge）：为机械动力加入铀、铅、钍等矿物与提炼流程、核反应堆与辐射防护。按 GNU GPL-3.0 授权，不提供任何担保。",
+    "uuid": "f4031da4-1727-4d28-a364-0d90115f8d20",
+    "version": [
+      1,
+      0,
+      75
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "description": "",
+      "uuid": "cdaee62d-8630-4ea3-a388-148f12a9b983",
+      "version": [
+        1,
+        0,
+        75
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"id":"createnuclear:mechanical_crafting/graphite_rod","type":"create:mechanical_crafting","pattern":["SGS","SGS","SGS","SGS"],"key":{"G":{"item":"createnuclear:graphene"},"S":{"item":"createnuclear:steel_ingot"}},"result":{"item":"createnuclear:graphite_rod"},"accept_mirrored":true}

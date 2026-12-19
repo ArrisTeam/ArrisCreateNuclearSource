@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:tipped_arrow_potion_of_iodine"},"tags":["crafting_table"],"pattern":["AAA","APA","AAA"],"key":{"A":{"item":"minecraft:arrow","data":0},"P":{"item":"createnuclear:lingering_potion_of_iodine"}},"result":{"item":"createnuclear:tipped_arrow_potion_of_iodine","count":8}}}

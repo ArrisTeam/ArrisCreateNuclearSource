@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_furnace":{"description":{"identifier":"createnuclear:smelting_lead_ingot_for_lead_ore_from_deepslate_lead_ore"},"tags":["furnace","blast_furnace"],"input":"createnuclear:deepslate_lead_ore","output":"createnuclear:lead_ingot"}}

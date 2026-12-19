@@ -1,0 +1,1 @@
+{"format_version":"1.21.120","minecraft:biome":{"description":{"identifier":"createnuclear:irradiated_land"},"components":{"minecraft:climate":{"downfall":0.0,"snow_accumulation":[0.0,0.0],"temperature":2.0},"minecraft:tags":{"tags":["irradiated"]}}}}

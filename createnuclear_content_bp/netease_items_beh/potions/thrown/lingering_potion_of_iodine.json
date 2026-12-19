@@ -1,0 +1,1 @@
+{"format_version":"1.10","minecraft:item":{"description":{"category":"createnuclear","identifier":"createnuclear:lingering_potion_of_iodine","custom_item_type":"projectile_item","register_to_create_menu":true},"components":{"minecraft:max_stack_size":1,"netease:projectile":"createnuclear:thrown_lingering_potion_of_iodine","netease:customtips":{"value":"§9碘 (0:11)"}}}}

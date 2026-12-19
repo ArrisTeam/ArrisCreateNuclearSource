@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "机械动力：原子核动 前置资源",
+    "description": "机械动力：原子核动 前置资源包。移植自 Create Nuclear Team 的 JE 模组 Create Nuclear（github.com/Create-Nuclear-Team/CreateNuclearForge）：为机械动力加入铀、铅、钍等矿物与提炼流程、核反应堆与辐射防护。按 GNU GPL-3.0 授权，不提供任何担保。",
+    "uuid": "81237f5d-b102-48ef-8962-72de748425ca",
+    "version": [
+      1,
+      0,
+      75
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "description": "",
+      "uuid": "3607ee3d-4aff-474f-b3cb-8a640b82d135",
+      "version": [
+        1,
+        0,
+        75
+      ]
+    }
+  ]
+}

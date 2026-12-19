@@ -1,0 +1,1 @@
+{"id":"createnuclear:mixing/liquid_nitrogen","type":"create:mixing","ingredients":[{"item":"createnuclear:cooled_nitrogen_concentrate"},{"item":"minecraft:ice"}],"fluidResults":[{"fluid":"createnuclear:nitrogen","amount":100}],"processingTime":20}

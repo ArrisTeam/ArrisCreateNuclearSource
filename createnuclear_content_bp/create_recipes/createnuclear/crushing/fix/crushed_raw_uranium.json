@@ -1,0 +1,1 @@
+{"id":"createnuclear:crushing/fix/crushed_raw_uranium","type":"create:crushing","ingredients":[{"item":"create:crushed_raw_uranium"}],"results":[{"item":"createnuclear:uranium_powder","count":9}],"processingTime":255}

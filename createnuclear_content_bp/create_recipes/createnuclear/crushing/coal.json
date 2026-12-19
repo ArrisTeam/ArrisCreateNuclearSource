@@ -1,0 +1,1 @@
+{"id":"createnuclear:crushing/coal","type":"create:crushing","ingredients":[{"tag":"minecraft:coals"}],"results":[{"item":"createnuclear:coal_dust","chance":0.5}],"processingTime":250}

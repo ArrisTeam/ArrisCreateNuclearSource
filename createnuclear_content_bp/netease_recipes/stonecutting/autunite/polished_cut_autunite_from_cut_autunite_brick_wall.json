@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:stonecutting_polished_cut_autunite_from_cut_autunite_brick_wall"},"tags":["stonecutter"],"ingredients":[{"item":"createnuclear:cut_autunite_brick_wall"}],"result":{"item":"createnuclear:polished_cut_autunite","count":1}}}

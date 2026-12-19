@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:stonecutting_autunite_pillar_from_layered_autunite"},"tags":["stonecutter"],"ingredients":[{"item":"createnuclear:layered_autunite"}],"result":{"item":"createnuclear:autunite_pillar","count":1}}}

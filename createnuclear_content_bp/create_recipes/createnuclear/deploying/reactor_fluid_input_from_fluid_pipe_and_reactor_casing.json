@@ -1,0 +1,1 @@
+{"id":"createnuclear:deploying/reactor_fluid_input_from_fluid_pipe_and_reactor_casing","type":"create:deploying","ingredients":[{"item":"createnuclear:reactor_casing"},{"item":"create:pipes"}],"results":[{"item":"createnuclear:reactor_fluid_input"}]}

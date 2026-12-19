@@ -1,0 +1,1 @@
+{"id":"createnuclear:crushing/compat/lead_ore","type":"create:crushing","ingredients":[{"item":"createnuclear:lead_ore"}],"results":[{"item":"create:crushed_raw_lead"},{"item":"create:crushed_raw_lead","chance":0.75},{"item":"create:experience_nugget","chance":0.75}],"processingTime":400}

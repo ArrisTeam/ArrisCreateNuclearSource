@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:crafting_thorium_nugget_from_decompacting"},"tags":["crafting_table"],"ingredients":[{"item":"createnuclear:thorium_ingot"}],"result":{"item":"createnuclear:thorium_nugget","count":9}}}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_brewing_mix":{"description":{"identifier":"createnuclear:brewing_mix_splash_potion_of_iodine_augment"},"tags":["brewing_stand"],"input":"createnuclear:splash_potion_of_iodine","reagent":"minecraft:redstone","output":"createnuclear:splash_potion_of_iodine_augment"}}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:shapeless_cloth_green_cloth"},"tags":["crafting_table"],"ingredients":[{"tag":"createnuclear:cloth_except_green"},{"item":"minecraft:green_dye"}],"result":{"item":"createnuclear:green_cloth","count":1}}}

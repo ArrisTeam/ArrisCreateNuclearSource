@@ -1,0 +1,1 @@
+{"id":"createnuclear:compacting/thorium_fluid_to_thorium_ingot","type":"create:compacting","fluidIngredients":[{"fluid":"createnuclear:thorium","amount":200}],"results":[{"item":"createnuclear:thorium_ingot"}]}

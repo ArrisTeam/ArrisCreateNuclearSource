@@ -1,0 +1,1 @@
+{"format_version":"1.16.100","minecraft:fog_settings":{"description":{"identifier":"createnuclear:fog_irradiated_land"},"distance":{"air":{"fog_start":0.92,"fog_end":1.0,"fog_color":"#485E3E","render_distance_type":"render"},"water":{"fog_start":0.0,"fog_end":60.0,"fog_color":"#0A0E0A","render_distance_type":"fixed"}}}}

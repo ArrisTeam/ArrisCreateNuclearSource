@@ -1,0 +1,1 @@
+{"id":"createnuclear:crushing/granite","type":"create:crushing","ingredients":[{"item":"minecraft:granite"}],"results":[{"item":"createnuclear:uranium_powder","chance":0.5},{"item":"minecraft:red_sand"}],"processingTime":250}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:crafting_enriched_soul_soil"},"tags":["crafting_table"],"pattern":["SOS","ONO","SOS"],"key":{"N":{"item":"minecraft:nether_star"},"O":{"item":"minecraft:obsidian"},"S":{"item":"minecraft:soul_soil"}},"result":{"item":"createnuclear:enriched_soul_soil","count":1}}}

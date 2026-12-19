@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:crafting_steel_block_from_compacting"},"tags":["crafting_table"],"pattern":["###","###","###"],"key":{"#":{"item":"createnuclear:steel_ingot"}},"result":{"item":"createnuclear:steel_block","count":1}}}

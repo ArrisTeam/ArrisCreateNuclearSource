@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:crafting_reactor_reinforced_glass"},"tags":["crafting_table"],"pattern":["SGS","GSG","SGS"],"key":{"G":{"tag":"createnuclear:glass"},"S":{"item":"createnuclear:lead_ingot"}},"result":{"item":"createnuclear:reinforced_glass","count":1}}}

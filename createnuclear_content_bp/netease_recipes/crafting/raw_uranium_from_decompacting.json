@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:crafting_raw_uranium_from_decompacting"},"tags":["crafting_table"],"ingredients":[{"item":"createnuclear:raw_uranium_block"}],"result":{"item":"createnuclear:raw_uranium","count":9}}}

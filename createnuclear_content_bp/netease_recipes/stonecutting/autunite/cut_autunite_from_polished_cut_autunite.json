@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:stonecutting_cut_autunite_from_polished_cut_autunite"},"tags":["stonecutter"],"ingredients":[{"item":"createnuclear:polished_cut_autunite"}],"result":{"item":"createnuclear:cut_autunite","count":1}}}

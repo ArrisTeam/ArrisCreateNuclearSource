@@ -1,0 +1,1 @@
+{"id":"createnuclear:deploying/reactor_output_from_shaft_and_reactor_casing","type":"create:deploying","ingredients":[{"item":"createnuclear:reactor_casing"},{"item":"create:shaft"}],"results":[{"item":"createnuclear:reactor_output"}]}

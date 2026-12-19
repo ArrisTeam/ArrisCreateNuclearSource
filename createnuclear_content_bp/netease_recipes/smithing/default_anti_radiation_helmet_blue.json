@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:smithing_default_anti_radiation_helmet_blue"},"tags":["crafting_table"],"ingredients":[{"tag":"createnuclear:anti_radiation_helmets"},{"item":"createnuclear:blue_cloth"}],"result":{"item":"createnuclear:blue_anti_radiation_helmet"}}}

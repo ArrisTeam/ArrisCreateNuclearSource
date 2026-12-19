@@ -1,0 +1,1 @@
+{"id":"createnuclear:mechanical_crafting/uranium_rod","type":"create:mechanical_crafting","pattern":["    U","   U ","  U  "," U   ","U    "],"key":{"U":{"item":"createnuclear:enriched_yellowcake"}},"result":{"item":"createnuclear:uranium_rod"},"accept_mirrored":true}

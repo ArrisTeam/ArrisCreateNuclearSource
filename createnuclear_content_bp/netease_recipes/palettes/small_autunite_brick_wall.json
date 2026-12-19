@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:small_autunite_brick_wall"},"tags":["crafting_table"],"pattern":["XXX","XXX"],"key":{"X":{"item":"createnuclear:small_autunite_brick"}},"result":{"item":"createnuclear:small_autunite_brick_wall","count":6}}}

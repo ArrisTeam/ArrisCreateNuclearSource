@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_brewing_mix":{"description":{"identifier":"createnuclear:brewing_lingering_potion_of_iodine"},"tags":["brewing_stand"],"input":"createnuclear:splash_potion_of_iodine","reagent":"minecraft:dragon_breath","output":"createnuclear:lingering_potion_of_iodine"}}

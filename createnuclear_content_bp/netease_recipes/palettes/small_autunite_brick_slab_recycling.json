@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:small_autunite_brick_slab_recycling"},"tags":["crafting_table"],"ingredients":[{"item":"createnuclear:small_autunite_brick_slab"},{"item":"createnuclear:small_autunite_brick_slab"}],"result":{"item":"createnuclear:small_autunite_brick","count":1}}}

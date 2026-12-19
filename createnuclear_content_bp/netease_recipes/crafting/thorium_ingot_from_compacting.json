@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:crafting_thorium_ingot_from_compacting"},"tags":["crafting_table"],"pattern":["###","###","###"],"key":{"#":{"item":"createnuclear:thorium_nugget"}},"result":{"item":"createnuclear:thorium_ingot","count":1}}}

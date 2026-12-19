@@ -1,0 +1,1 @@
+{"id":"createnuclear:deploying/reactor_rod_input_from_hopper_and_reactor_casing","type":"create:deploying","ingredients":[{"item":"createnuclear:reactor_casing"},{"item":"minecraft:hopper"}],"results":[{"item":"createnuclear:reactor_rod_input"}]}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:crafting_biome_irradiation_extractor"},"tags":["crafting_table"],"pattern":["BBB","BSB","BBB"],"key":{"B":{"item":"createnuclear:reinforced_glass_bottle"},"S":{"item":"minecraft:nether_star"}},"result":{"item":"createnuclear:biome_irradiation_extractor","count":8}}}

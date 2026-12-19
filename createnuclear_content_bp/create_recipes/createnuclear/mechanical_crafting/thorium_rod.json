@@ -1,0 +1,1 @@
+{"id":"createnuclear:mechanical_crafting/thorium_rod","type":"create:mechanical_crafting","pattern":["U    "," U   ","  U  ","   U ","    U"],"key":{"U":{"item":"createnuclear:thorium_ingot"}},"result":{"item":"createnuclear:thorium_rod"},"accept_mirrored":true}

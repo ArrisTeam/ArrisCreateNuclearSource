@@ -1,0 +1,1 @@
+{"id":"createnuclear:item_application/reactor_casing_from_steel_and_brass_casing","type":"create:item_application","ingredients":[{"item":"createnuclear:steel_ingot"},{"item":"create:brass_casing"}],"results":[{"item":"createnuclear:reactor_casing"}]}

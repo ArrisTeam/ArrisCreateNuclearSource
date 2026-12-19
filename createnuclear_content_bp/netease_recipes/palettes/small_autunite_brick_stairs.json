@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"createnuclear:small_autunite_brick_stairs"},"tags":["crafting_table"],"pattern":["X  ","XX ","XXX"],"key":{"X":{"item":"createnuclear:small_autunite_brick"}},"result":{"item":"createnuclear:small_autunite_brick_stairs","count":4}}}

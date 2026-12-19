@@ -1,0 +1,1 @@
+{"id":"createnuclear:mixing/uranium_fluid","type":"create:mixing","ingredients":[{"item":"createnuclear:uranium_powder"}],"fluidResults":[{"fluid":"createnuclear:uranium","amount":25}]}

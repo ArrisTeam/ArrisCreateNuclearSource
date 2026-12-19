@@ -1,0 +1,1 @@
+{"id":"create:crushing/raw_zinc","type":"create:crushing","ingredients":[{"item":"create:raw_zinc"}],"results":[{"item":"create:crushed_raw_zinc"},{"item":"create:experience_nugget","chance":0.75},{"item":"createnuclear:lead_nugget","chance":0.25}],"processingTime":250}

@@ -1,0 +1,1 @@
+{"id":"createnuclear:mixing/thorium_fluid","type":"create:mixing","ingredients":[{"item":"createnuclear:thorium_dust"}],"fluidResults":[{"fluid":"createnuclear:thorium","amount":25}],"heatRequirement":"heated"}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"createnuclear:smithing_default_anti_radiation_chestplate_red"},"tags":["crafting_table"],"ingredients":[{"tag":"createnuclear:anti_radiation_chestplates"},{"item":"createnuclear:red_cloth"}],"result":{"item":"createnuclear:red_anti_radiation_chestplate"}}}
