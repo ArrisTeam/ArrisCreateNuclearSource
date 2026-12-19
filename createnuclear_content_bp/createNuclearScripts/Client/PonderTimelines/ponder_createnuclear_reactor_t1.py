@@ -14,7 +14,7 @@ TIMELINE = {
     "last_tick": 760,
     "tail": (760, 300),
     "anim_length": 1060,
-    "render": {"materials": {"default": "create_ponder", "uv_anim": "create_uv_anim", "overlay": "create_ponder_overlay"}, "animation_controllers": {"play_controller": "controller.animation.ponder.play"}, "render_controllers": ["controller.render.default", "controller.render.create.ponder_mesh", "controller.render.createnuclear.ponder_createnuclear_reactor_t1_flip0", "controller.render.create.ponder_overlay"], "animate": ["play_controller"]},
+    "render": {"geometry": {"default": "geometry.ponder_createnuclear_reactor_t1", "mesh": "geometry.ponder_createnuclear_reactor_t1_mesh", "flip0": "geometry.ponder_createnuclear_reactor_t1_flip0", "overlay": "geometry.ponder_createnuclear_reactor_t1_overlay"}, "materials": {"default": "create_ponder", "uv_anim": "create_uv_anim", "overlay": "create_ponder_overlay"}, "animation_controllers": {"play_controller": "controller.animation.ponder.play"}, "render_controllers": ["controller.render.default", "controller.render.create.ponder_mesh", "controller.render.createnuclear.ponder_createnuclear_reactor_t1_flip0", "controller.render.create.ponder_overlay"], "animate": ["play_controller"]},
     "keyframes": (26, 76, 126, 176, 226, 346, 396, 446, 636, ),
     "plate": (0, 0, 9, 0.55, 0.0),
     "center": (72.0, -16.0, -72.0),

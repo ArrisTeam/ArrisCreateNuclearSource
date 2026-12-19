@@ -95,7 +95,7 @@ def _drainFluid(state, fluid, amount, size, tanks):
         if remaining <= 0:
             break
         if tank.fluid and tank.amount > 0:
-            remaining -= extractFluid(tank, tank.fluid, min(remaining, int(tank.amount)))
+            remaining -= extractFluid(tank, tank.fluid, min(remaining, int(tank.amount)), quiet=True)
     if remaining < need:
         state.fluidBuffer -= need
 

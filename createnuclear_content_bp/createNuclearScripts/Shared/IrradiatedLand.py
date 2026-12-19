@@ -35,6 +35,21 @@ def cellsIn(chunkPos, centerPos, radius):
             if (bx - x) * (bx - x) + (bz - z) * (bz - z) <= limit]
 
 
+def covers(pos, centerPos, radius):
+    dx, dz = (int(pos[0]) & ~(CELL - 1)) - centerPos[0], (int(pos[2]) & ~(CELL - 1)) - centerPos[2]
+    return dx * dx + dz * dz <= radius * radius
+
+
+def nearFirst(chunks, centerPos):
+    x, _, z = centerPos
+    half = CHUNK // 2
+    return sorted(chunks, key=lambda chunk: ((chunk[0] * CHUNK + half - x) ** 2 + (chunk[1] * CHUNK + half - z) ** 2, chunk))
+
+
+def phaseOf(chunkPos, phases):
+    return (chunkPos[0] + 7 * chunkPos[1]) % phases
+
+
 def chunkOf(x, z):
     return (int(x) >> 4, int(z) >> 4)
 

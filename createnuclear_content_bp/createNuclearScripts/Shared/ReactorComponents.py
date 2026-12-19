@@ -33,6 +33,9 @@ class CreateNuclearReactorControllerComponent(Component):
 
 @registerComponent
 class CreateNuclearReactorFluidInputComponent(Component):
+
+    SYNC_INTERVAL = 8
+
     fluid = Field(default="", persistent=True, synced=True)
     amount = Field(default=0, persistent=True, synced=True)
     capacity = Field(default=16000, persistent=True, synced=True)

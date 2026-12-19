@@ -4,13 +4,14 @@ ADDON_TAG = "createnuclear"
 ADDON_NAME = "机械动力：原子核动"
 REQUIRES_HOST = True
 
-BUILT_AGAINST = (1, 0, 74)
+BUILT_AGAINST = (1, 0, 76)
 API_VERSION = 3
 
 SERVER_CAPABILITIES = frozenset([
     "angle_driven_bearings",
     "arm_point_interaction_dimension",
     "arm_points",
+    "attribute_filter_provider",
     "backtank_air",
     "basin_block_family",
     "basin_filling_real_aux",
@@ -20,6 +21,7 @@ SERVER_CAPABILITIES = frozenset([
     "belt_custom_casings",
     "blaze_burner_fuel_burn_time",
     "blaze_burner_fuels",
+    "block_entity_write_touch",
     "block_spouting",
     "block_state_transforms",
     "brittle_blocks",
@@ -27,6 +29,7 @@ SERVER_CAPABILITIES = frozenset([
     "chain_conveyor_hanging",
     "chain_materials",
     "clipboard_items",
+    "clipboard_settings",
     "contraption_actor_hooks",
     "contraption_actors",
     "contraption_bore_blocks",
@@ -38,11 +41,13 @@ SERVER_CAPABILITIES = frozenset([
     "contraption_native_block_hooks",
     "contraption_palette_block_poses",
     "contraption_relative_vector_fields",
+    "controller_binding_target",
     "custom_filter_items",
     "deployer_block_use",
     "deployer_recipe_search",
     "deployer_scripted_placement",
     "depot_block_family",
+    "display_item_throughput",
     "display_sources",
     "display_targets",
     "display_userdata_filters",
@@ -95,8 +100,10 @@ SERVER_CAPABILITIES = frozenset([
     "recipe_json_registration",
     "recipe_removal_all_tables",
     "recipe_type_registration",
+    "redstone_link_binding",
     "redstone_links",
     "redstone_signals",
+    "reverse_water_wheel_flow",
     "schedule_conditions",
     "schematic_belts",
     "schematic_block_item_lists",
@@ -125,6 +132,7 @@ SERVER_CAPABILITIES = frozenset([
 CLIENT_CAPABILITIES = frozenset([
     "angle_driven_bearings",
     "arm_points",
+    "attribute_filter_provider",
     "basin_block_family",
     "belt_custom_casings",
     "blaze_burner_fuel_burn_time",
@@ -134,6 +142,7 @@ CLIENT_CAPABILITIES = frozenset([
     "chain_materials",
     "client_settings",
     "clipboard_items",
+    "clipboard_settings",
     "contraption_actor_visuals",
     "contraption_basin_contents",
     "contraption_depot_items",
@@ -158,6 +167,7 @@ CLIENT_CAPABILITIES = frozenset([
     "goggle_info_proxies",
     "goggle_overlay_bounds",
     "goggle_row_segments",
+    "goggle_snapshot_target",
     "goggle_wearables",
     "hand_crank_handle_angle",
     "hands_on_machines",

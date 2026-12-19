@@ -1,34 +1,117 @@
 # -*- coding: utf-8 -*-
 
 import math
+import time
 
 from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Server import levelId, serverApi
-from ..Shared import IrradiatedLand
+from ..Shared import IrradiatedLand, Radiation
+from .EventListen import listenServerEvent
 from .NuclearExplosion import HEIGHTS
 
 compFactory = serverApi.GetEngineCompFactory()
+_clock = getattr(time, "clock", None) or time.time
 SAVE_KEY = "createnuclear:irradiated_zones"
+JOBS_KEY = "createnuclear:irradiated_jobs"
 DOSE = IrradiatedLand.DOSE
+BUDGET = 0.01
+FIRST_BATCH = 16
+RETRY_PERIOD = 100
+PHASES = Radiation.CHECK_PERIOD
+LOADED_PERIOD = 20
 _zones = {}
+_phases = {}
+_jobs = []
+_unsaved = set()
+_loaded = {}
+_tick = [0]
+
+
+class _Job(object):
+
+    def __init__(self, dimensionId, centerPos, radius, pending):
+        self.dimensionId = dimensionId
+        self.center = tuple(centerPos)
+        self.radius = radius
+        self.pending = list(pending)
+        self.queue = []
+        self.scanned = []
+        self.ready = []
+        self.batch = FIRST_BATCH
+        self.nextRound = 0
+        self.failed = 0
+
+    def record(self):
+        return [self.dimensionId, list(self.center), self.radius, ";".join(IrradiatedLand.chunkKey(pos) for pos in self.pending)]
 
 
 def register(_ctx):
-    _zones.clear()
-    for dimension, chunks in (compFactory.CreateExtraData(levelId).GetExtraData(SAVE_KEY) or {}).items():
+    for container in (_zones, _phases, _unsaved, _loaded):
+        container.clear()
+    del _jobs[:]
+    extraData = compFactory.CreateExtraData(levelId)
+    for dimension, chunks in (extraData.GetExtraData(SAVE_KEY) or {}).items():
         try:
-            _zones[int(dimension)] = dict(chunks)
+            dimensionId = int(dimension)
+            entries = [(IrradiatedLand.parseKey(key), dict(records or {})) for key, records in dict(chunks).items()]
         except (TypeError, ValueError):
             diagnostic("irradiated zones record unreadable: %r" % (dimension,))
+            continue
+        for chunkPos, records in entries:
+            _records(dimensionId, chunkPos, records)
+    for record in extraData.GetExtraData(JOBS_KEY) or []:
+        try:
+            dimensionId, centerPos, radius, pending = record
+            _jobs.append(_Job(int(dimensionId), [int(value) for value in centerPos], int(radius),
+                              [IrradiatedLand.parseKey(key) for key in pending.split(";") if key]))
+        except (TypeError, ValueError, AttributeError):
+            diagnostic("irradiated land job unreadable: %r" % (record,))
+    listenServerEvent("OnSimTickServerEvent", _onTick)
+
+
+def _records(dimensionId, chunkPos, records=None):
+    zones = _zones.setdefault(dimensionId, {})
+    key = IrradiatedLand.chunkKey(chunkPos)
+    if key not in zones:
+        zones[key] = {} if records is None else records
+        _phases.setdefault(dimensionId, {}).setdefault(IrradiatedLand.phaseOf(chunkPos, PHASES), set()).add(chunkPos)
+    return zones[key]
+
+
+def _forget(dimensionId, chunkPos):
+    zones = _zones[dimensionId]
+    del zones[IrradiatedLand.chunkKey(chunkPos)]
+    _phases[dimensionId][IrradiatedLand.phaseOf(chunkPos, PHASES)].discard(chunkPos)
+    if not zones:
+        del _zones[dimensionId], _phases[dimensionId]
+
+
+def _saveJobs():
+    compFactory.CreateExtraData(levelId).SetExtraData(JOBS_KEY, [job.record() for job in _jobs])
 
 
 def _save():
     record = dict((str(dimension), chunks) for dimension, chunks in _zones.items() if chunks)
     compFactory.CreateExtraData(levelId).SetExtraData(SAVE_KEY, record)
+    _saveJobs()
+    _unsaved.clear()
 
 
 def _heights(dimensionId):
     return HEIGHTS.get(dimensionId, HEIGHTS[0])
+
+
+def _isLoaded(dimensionId, chunkPos):
+    return bool(compFactory.CreateChunkSource(levelId).CheckChunkState(
+        dimensionId, (chunkPos[0] * IrradiatedLand.CHUNK, 0, chunkPos[1] * IrradiatedLand.CHUNK)))
+
+
+def _loadedChunks(dimensionId):
+    cached = _loaded.get(dimensionId)
+    if cached is None or _tick[0] - cached[0] >= LOADED_PERIOD:
+        chunks = compFactory.CreateChunkSource(levelId).GetLoadedChunks(dimensionId) or ()
+        cached = _loaded[dimensionId] = (_tick[0], frozenset(tuple(chunkPos) for chunkPos in chunks))
+    return cached[1]
 
 
 def _column(biome, cell, dimensionId):
@@ -51,43 +134,110 @@ def _materialize(biome, chunkPos, dimensionId):
 def irradiate(controllerPos, dimensionId, size):
     centerPos = IrradiatedLand.center(controllerPos)
     radius = IrradiatedLand.radiusOf(size)
+    if compFactory.CreateBiome(levelId).GetBiomeName(centerPos, dimensionId) == IrradiatedLand.BIOME_NAME \
+            or _isConverting(dimensionId, centerPos):
+        return
+    loaded = [chunkPos for chunkPos in IrradiatedLand.chunkRange(centerPos, radius) if _isLoaded(dimensionId, chunkPos)]
+    if loaded:
+        _jobs.append(_Job(dimensionId, centerPos, radius, IrradiatedLand.nearFirst(loaded, centerPos)))
+        _saveJobs()
+
+
+def _isPending(dimensionId, chunkPos):
+    return any(job.dimensionId == dimensionId and chunkPos in job.pending for job in _jobs)
+
+
+def _isConverting(dimensionId, pos):
+    chunkPos = IrradiatedLand.chunkOf(pos[0], pos[2])
+    return any(job.dimensionId == dimensionId and IrradiatedLand.covers(pos, job.center, job.radius) and chunkPos in job.pending
+               for job in _jobs)
+
+
+def _onTick(_args=None):
+    _tick[0] += 1
+    if not _jobs:
+        return
+    deadline = _clock() + BUDGET
+    for job in list(_jobs):
+        if not (job.queue or job.scanned or job.ready):
+            if _tick[0] < job.nextRound:
+                continue
+            job.nextRound = _tick[0] + RETRY_PERIOD
+            job.queue = [chunkPos for chunkPos in job.pending if _isLoaded(job.dimensionId, chunkPos)]
+        if not _work(job, deadline):
+            return
+        if not job.pending:
+            _jobs.remove(job)
+            _saveJobs()
+            if job.failed:
+                diagnostic("irradiated land: %d columns not set around %r" % (job.failed, job.center))
+
+
+def _work(job, deadline):
+    while job.queue or job.scanned or job.ready:
+        if _clock() > deadline:
+            return False
+        if job.ready:
+            _paint(job, job.ready.pop(0))
+        elif job.queue and len(job.scanned) < job.batch:
+            chunkPos = job.queue[0]
+            if _isLoaded(job.dimensionId, chunkPos):
+                if not _scan(job, chunkPos, deadline):
+                    return False
+                saved = (job.dimensionId, IrradiatedLand.chunkKey(chunkPos)) not in _unsaved
+                (job.ready if saved else job.scanned).append(chunkPos)
+            job.queue.pop(0)
+        else:
+            _save()
+            job.ready, job.scanned = job.scanned, []
+            job.batch *= 2
+    return True
+
+
+def _scan(job, chunkPos, deadline):
     biome = compFactory.CreateBiome(levelId)
-    if biome.GetBiomeName(centerPos, dimensionId) == IrradiatedLand.BIOME_NAME:
+    chunkKey = IrradiatedLand.chunkKey(chunkPos)
+    if chunkKey not in _zones.get(job.dimensionId, ()):
+        _unsaved.add((job.dimensionId, chunkKey))
+    records = _records(job.dimensionId, chunkPos)
+    for cell in IrradiatedLand.cellsIn(chunkPos, job.center, job.radius):
+        key = IrradiatedLand.cellKey(cell)
+        if key in records:
+            continue
+        if _clock() > deadline:
+            return False
+        records[key] = IrradiatedLand.runs(_column(biome, cell, job.dimensionId))
+        _unsaved.add((job.dimensionId, chunkKey))
+    return True
+
+
+def _paint(job, chunkPos):
+    dimensionId = job.dimensionId
+    if not _isLoaded(dimensionId, chunkPos):
         return
     minY, maxY = _heights(dimensionId)
-    chunkSource = compFactory.CreateChunkSource(levelId)
-    zones = _zones.setdefault(dimensionId, {})
-    failed = 0
-    for chunkPos in IrradiatedLand.chunkRange(centerPos, radius):
-        if not chunkSource.CheckChunkState(dimensionId, (chunkPos[0] * IrradiatedLand.CHUNK, 0, chunkPos[1] * IrradiatedLand.CHUNK)):
-            continue
-        records = zones.setdefault(IrradiatedLand.chunkKey(chunkPos), {})
-        cells = IrradiatedLand.cellsIn(chunkPos, centerPos, radius)
-        if cells:
-            _materialize(biome, chunkPos, dimensionId)
-        for cell in cells:
-            key = IrradiatedLand.cellKey(cell)
-            if key not in records:
-                records[key] = IrradiatedLand.runs(_column(biome, cell, dimensionId))
-            if not biome.SetBiomeByVolume((cell[0], minY, cell[1]), (cell[0] + IrradiatedLand.CELL - 1, maxY,
-                                                                    cell[1] + IrradiatedLand.CELL - 1),
-                                          IrradiatedLand.BIOME, dimensionId):
-                failed += 1
-    if failed:
-        diagnostic("irradiated land: %d columns not set around %r" % (failed, centerPos))
-    _save()
+    cells = IrradiatedLand.cellsIn(chunkPos, job.center, job.radius)
+    biome = compFactory.CreateBiome(levelId)
+    if cells:
+        _materialize(biome, chunkPos, dimensionId)
+    for x, z in cells:
+        if not biome.SetBiomeByVolume((x, minY, z), (x + IrradiatedLand.CELL - 1, maxY, z + IrradiatedLand.CELL - 1),
+                                      IrradiatedLand.BIOME, dimensionId):
+            job.failed += 1
+    job.pending.remove(chunkPos)
 
 
 def restore(dimensionId, pos):
-    zones = _zones.get(dimensionId) or {}
-    key = IrradiatedLand.chunkKey(IrradiatedLand.chunkOf(pos[0], pos[2]))
-    records = zones.get(key)
-    if records is None or not compFactory.CreateChunkSource(levelId).CheckChunkState(dimensionId, tuple(pos)):
+    chunkPos = IrradiatedLand.chunkOf(pos[0], pos[2])
+    key = IrradiatedLand.chunkKey(chunkPos)
+    records = (_zones.get(dimensionId) or {}).get(key)
+    if records is None or _isPending(dimensionId, chunkPos) \
+            or not compFactory.CreateChunkSource(levelId).CheckChunkState(dimensionId, tuple(pos)):
         return False
     biome = compFactory.CreateBiome(levelId)
     minY, maxY = _heights(dimensionId)
     if records:
-        _materialize(biome, IrradiatedLand.chunkOf(pos[0], pos[2]), dimensionId)
+        _materialize(biome, chunkPos, dimensionId)
     failed = set()
     for cellText, record in records.items():
         x, z = IrradiatedLand.parseKey(cellText)
@@ -98,7 +248,7 @@ def restore(dimensionId, pos):
                 failed.add(name)
     if failed:
         diagnostic("irradiated land: cannot restore biomes %s in chunk %s" % (sorted(failed), key))
-    del zones[key]
+    _forget(dimensionId, chunkPos)
     _save()
     return True
 
@@ -108,30 +258,32 @@ def _blockPos(entityId):
     return tuple(int(math.floor(value)) for value in foot) if foot else None
 
 
-def _irradiatedAt(pos, dimensionId):
+def isIrradiated(entityId, dimensionId):
     zones = _zones.get(dimensionId)
-    if not zones or IrradiatedLand.chunkKey(IrradiatedLand.chunkOf(pos[0], pos[2])) not in zones:
+    if not zones:
+        return False
+    pos = _blockPos(entityId)
+    if pos is None or IrradiatedLand.chunkKey(IrradiatedLand.chunkOf(pos[0], pos[2])) not in zones:
         return False
     return compFactory.CreateBiome(levelId).GetBiomeName(pos, dimensionId) == IrradiatedLand.BIOME_NAME
 
 
 def doseOf(entityId):
-    pos = _blockPos(entityId)
-    if pos is None:
+    if not _zones:
         return 0.0
-    dimensionId = compFactory.CreateDimension(entityId).GetEntityDimensionId()
-    return IrradiatedLand.DOSE if _irradiatedAt(pos, dimensionId) else 0.0
+    return DOSE if isIrradiated(entityId, compFactory.CreateDimension(entityId).GetEntityDimensionId()) else 0.0
 
 
-def residents():
-    chunkSource = compFactory.CreateChunkSource(levelId)
+def entitiesAt(phase):
     found = []
-    for dimensionId, zones in _zones.items():
-        for key in zones:
-            cx, cz = IrradiatedLand.parseKey(key)
-            for entityId in chunkSource.GetChunkEntites(dimensionId, (cx * IrradiatedLand.CHUNK, 0,
-                                                                      cz * IrradiatedLand.CHUNK)) or ():
-                pos = _blockPos(entityId)
-                if pos is not None and _irradiatedAt(pos, dimensionId):
-                    found.append(entityId)
+    for dimensionId, phases in _phases.items():
+        chunks = phases.get(phase)
+        if not chunks:
+            continue
+        loaded = _loadedChunks(dimensionId)
+        chunkSource = compFactory.CreateChunkSource(levelId)
+        for chunkPos in chunks:
+            if chunkPos in loaded:
+                pos = (chunkPos[0] * IrradiatedLand.CHUNK, 0, chunkPos[1] * IrradiatedLand.CHUNK)
+                found.extend((entityId, dimensionId) for entityId in chunkSource.GetChunkEntites(dimensionId, pos) or ())
     return found

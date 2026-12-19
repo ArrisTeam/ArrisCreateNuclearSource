@@ -2,6 +2,7 @@
 
 PONDER_API_MODULE = "arrisCreatePonderScripts.api.ponder"
 MIN_API_VERSION = 4
+GEOMETRY_API_VERSION = 7
 NAMESPACE = "createnuclear"
 PROVIDER_NAME = "机械动力：原子核动"
 CONTROLLER = "createnuclear:reactor_controller"
@@ -69,6 +70,10 @@ def exportTask(scene, structure):
     return "full %s:reactor/%s=%s" % (NAMESPACE, structure, fileId(scene))
 
 
+def entityId(scene):
+    return "%s:ponder_%s" % (NAMESPACE, fileId(scene))
+
+
 def calls(timelines):
     out = [("registerProvider", (NAMESPACE, PROVIDER_NAME), {"iconItemId": CONTROLLER})]
     for tagId, items in TAG_ITEMS:
@@ -77,6 +82,6 @@ def calls(timelines):
         name = fileId(scene)
         overrides = dict(TRANSLATIONS[scene])
         timeline = dict(timelines[scene], title=overrides.pop("title"))
-        out.append(("registerScene", ("%s:%s" % (NAMESPACE, scene), list(SCENE_ITEMS), "%s:ponder_%s" % (NAMESPACE, name),
+        out.append(("registerScene", ("%s:%s" % (NAMESPACE, scene), list(SCENE_ITEMS), entityId(scene),
                                       "animation.ponder_%s.play" % name, timeline), {"textOverrides": overrides}))
     return out

@@ -15,6 +15,7 @@ HELMET_PATH = PANEL_PATH + "/helmet_vision"
 FROST_PATH = PANEL_PATH + "/frost_vision"
 INSIDE_GRACE_SECONDS = 0.12
 QUERY_SECONDS = 0.1
+IDLE_QUERY_SECONDS = 0.5
 MAX_STEP_SECONDS = 0.25
 FIRST_PERSON = 0
 HEAD_SLOT = 0
@@ -26,6 +27,7 @@ _BLOCKED_MODES = (_enum.GameType.Creative, _enum.GameType.Spectator)
 _maxDurability = {}
 _insideUntil = [0.0]
 _frozenTicks = [0.0]
+_shared = {"state": (False, False, False, None, False, False, True, frozenset()), "next": 0.0, "busy": False}
 CustomUIScreenProxy = clientApi.GetUIScreenProxyCls()
 
 
@@ -42,10 +44,21 @@ def fullyFrozen():
     return _frozenTicks[0] >= HudOverlays.TICKS_TO_FREEZE
 
 
+def forgetState():
+    _shared["next"] = 0.0
+
+
+def playerState(now):
+    if now >= _shared["next"]:
+        state = _shared["state"] = _playerState()
+        active = _shared["busy"] or state[0] or state[3] is not None or state[5]
+        _shared["next"] = now + (QUERY_SECONDS if active else IDLE_QUERY_SECONDS)
+    return _shared["state"]
+
+
 def _playerState():
     playerId = LocalComps.localPlayer()
-    effects = LocalComps.playerComp("Effect").GetAllEffects() or ()
-    irradiated = any(effect.get("effectName") == HudOverlays.RADIATION_EFFECT for effect in effects)
+    effects = frozenset(effect.get("effectName") for effect in LocalComps.playerComp("Effect").GetAllEffects() or ())
     gameType = LocalComps.levelComp("Game").GetPlayerGameType(playerId)
     blocked = gameType in _BLOCKED_MODES
     firstPerson = LocalComps.levelComp("PlayerView").GetPerspective() == FIRST_PERSON
@@ -60,8 +73,8 @@ def _playerState():
             _maxDurability[name] = int(info.get("maxDurability") or 0)
         texture = HudOverlays.helmetTexture(int(helmet.get("durability") or 0), _maxDurability[name])
     canFreeze = not any(piece.get("newItemName") in HudOverlays.FREEZE_IMMUNE_WEARABLES for piece in armor)
-    return (irradiated, blocked, firstPerson, texture, gameType == _enum.GameType.Spectator,
-            _inPowderSnow(), canFreeze)
+    return (HudOverlays.RADIATION_EFFECT in effects, blocked, firstPerson, texture, gameType == _enum.GameType.Spectator,
+            _inPowderSnow(), canFreeze, effects)
 
 
 def _inPowderSnow():
@@ -87,8 +100,6 @@ class CreateNuclearHudOverlayProxy(CustomUIScreenProxy):
         self._heartFrozen = 0.0
         self._shownFrost = None
         self._last = None
-        self._nextQuery = 0.0
-        self._state = (False, False, False, None, False, False, True)
         self._shownAlpha = None
         self._shownHelmet = False
         self._helmetTexture = None
@@ -98,6 +109,7 @@ class CreateNuclearHudOverlayProxy(CustomUIScreenProxy):
         self._vision = node.GetBaseUIControl(VISION_PATH)
         self._helmet = node.GetBaseUIControl(HELMET_PATH)
         self._frost = node.GetBaseUIControl(FROST_PATH)
+        forgetState()
 
     def OnDestroy(self):
         self._vision = self._helmet = self._frost = None
@@ -108,10 +120,7 @@ class CreateNuclearHudOverlayProxy(CustomUIScreenProxy):
         now = time.time()
         seconds = min(MAX_STEP_SECONDS, now - self._last) if self._last is not None else 0.0
         self._last = now
-        if now >= self._nextQuery:
-            self._nextQuery = now + QUERY_SECONDS
-            self._state = _playerState()
-        irradiated, blocked, firstPerson, helmetTexture, spectator, inPowderSnow, canFreeze = self._state
+        irradiated, blocked, firstPerson, helmetTexture, spectator, inPowderSnow, canFreeze, _effects = playerState(now)
         self._alpha = HudOverlays.visionAlpha(self._alpha, irradiated, blocked, seconds)
         self._showVision(self._alpha if firstPerson else 0.0)
         self._showHelmet(helmetTexture if firstPerson else None)
@@ -121,6 +130,7 @@ class CreateNuclearHudOverlayProxy(CustomUIScreenProxy):
                                                          spectator, seconds)
         _frozenTicks[0] = self._heartFrozen
         self._showFrost(HudOverlays.frostAlpha(self._frozen))
+        _shared["busy"] = self._alpha > 0.0 or self._frozen > 0.0 or self._heartFrozen > 0.0
 
     def _showVision(self, alpha):
         alpha = round(alpha, 3)

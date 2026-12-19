@@ -16,6 +16,7 @@ from .UseCooldown import cooledDown
 compFactory = serverApi.GetEngineCompFactory()
 _enum = serverApi.GetMinecraftEnum()
 _fluidInputs = {}
+_quiet = {}
 _random = random.Random()
 HOPPER = "minecraft:hopper"
 _FACE_OFFSETS = {0: (0, -1, 0), 1: (0, 1, 0), 2: (0, 0, -1), 3: (0, 0, 1), 4: (-1, 0, 0), 5: (1, 0, 0)}
@@ -116,11 +117,15 @@ def insertFluid(comp, fluid, amount, simulate=False):
     return accepted
 
 
-def extractFluid(comp, fluid, amount, simulate=False):
+def extractFluid(comp, fluid, amount, simulate=False, quiet=False):
     if comp is None or amount <= 0 or not comp.fluid or (fluid and fluid != comp.fluid):
         return 0
     given = min(int(amount), int(comp.amount or 0))
     if given > 0 and not simulate:
+        if quiet and given < int(comp.amount) and comp.entity is not None:
+            comp._data["amount"] = int(comp.amount) - given
+            _quiet.setdefault(comp.entity.id, [comp, 0])
+            return given
         comp.amount = int(comp.amount) - given
         if comp.amount <= 0:
             comp.amount, comp.fluid = 0, ""
@@ -128,6 +133,14 @@ def extractFluid(comp, fluid, amount, simulate=False):
             if controller is not None:
                 controller.fluidLock = ""
     return given
+
+
+def _settleQuiet():
+    for entityId, record in list(_quiet.items()):
+        record[1] += 1
+        if record[1] >= record[0].SYNC_INTERVAL:
+            del _quiet[entityId]
+            record[0]._markDirty("amount")
 
 
 class CreateNuclearReactorFluidInputBehaviour(FluidHandlerBehaviour):
@@ -268,6 +281,7 @@ def _onFluidInputUse(args):
 
 
 def register(ctx):
+    _quiet.clear()
     ext = ctx.ext
     ext.registerBlock(Reactor.FLUID_INPUT, components=FLUID_INPUT_COMPONENTS,
                       behaviours=[(CreateNuclearReactorFluidInputBehaviour,)])
@@ -281,12 +295,19 @@ def register(ctx):
             _fluidInputs[(entity.dimensionId, tuple(entity.blockPos))] = entity
 
         def onEntityRemoved(self, entity):
+            _quiet.pop(entity.id, None)
             _forget(_fluidInputs, entity)
             super(CreateNuclearReactorFluidInputSystem, self).onEntityRemoved(entity)
 
         def onEntitySilentRemoved(self, entity):
+            if _quiet.pop(entity.id, None) is not None:
+                self._world.persistEntity(entity, onlyDirty=True)
             _forget(_fluidInputs, entity)
             super(CreateNuclearReactorFluidInputSystem, self).onEntitySilentRemoved(entity)
+
+        def update(self, dt=0):
+            if _quiet:
+                _settleQuiet()
 
     if ext.hasCapability("funnel_containers"):
         result = ext.registerFunnelContainer(Reactor.ROD_INPUT, _funnelHandler(ext.FunnelContainerHandler), "container")

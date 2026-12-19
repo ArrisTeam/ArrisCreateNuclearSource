@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import math
+
 from ..CreateSDK.StatusEffects import StatusEffect, addEffect, getEffect, registerEffect, removeEffect
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Radiation, Settings
@@ -17,6 +19,8 @@ class _State(object):
         self.ticks = 0
         self.contagion = Radiation.Contagion()
         self.equipped = set()
+        self.sources = []
+        self.spared = set()
 
 
 _state = _State()
@@ -28,13 +32,11 @@ class RadiationEffect(StatusEffect):
     identifier = Radiation.RADIATION
 
     def tickPeriod(self, amplifier):
-        return 0
+        return Radiation.EFFECT_PERIOD
 
     def applyTick(self, instance):
-        entityId = instance.entityId
-        if _state.ticks % Radiation.VICINITY_PERIOD == 0:
-            _contaminateNearby(entityId)
-        hurt(entityId, Radiation.damageFor(instance.amplifier))
+        _state.sources.append(instance.entityId)
+        hurt(instance.entityId, Radiation.damageFor(instance.amplifier))
 
     def attributeModifiers(self, amplifier):
         return [(_enum.AttrType.SPEED, Radiation.SPEED_MODIFIER_ID, Radiation.speedModifier(amplifier),
@@ -57,6 +59,11 @@ def register(_ctx):
     listenServerEvent("AddEntityServerEvent", _onEntityAdded)
     listenServerEvent("PlayerDieEvent", _onPlayerDied)
     listenServerEvent("DelServerPlayerEvent", _onPlayerLeft)
+    listenServerEvent("OnNewArmorExchangeServerEvent", _onArmorChanged)
+
+
+def _onArmorChanged(args):
+    _resistances.pop(args.get("playerId"), None)
 
 
 def _onPlayerDied(args):
@@ -72,30 +79,32 @@ def _isPlayer(entityId):
 
 
 def resistanceOf(entityId):
-    cached = _resistances.get(entityId)
-    if cached is not None and cached[0] == _state.ticks:
-        return cached[1]
     if getEffect(entityId, Radiation.IODINE) is not None:
-        value = Radiation.IODINE_RESISTANCE
+        return Radiation.IODINE_RESISTANCE
+    cached = _resistances.get(entityId)
+    if cached is not None and _state.ticks < cached[0]:
+        return cached[1]
+    itemComp = compFactory.CreateItem(entityId)
+    if _isPlayer(entityId):
+        armor = [itemComp.GetPlayerItem(_enum.ItemPosType.ARMOR, slot) for slot in range(4)]
     else:
-        itemComp = compFactory.CreateItem(entityId)
-        if _isPlayer(entityId):
-            armor = [itemComp.GetPlayerItem(_enum.ItemPosType.ARMOR, slot) for slot in range(4)]
-        else:
-            armor = [itemComp.GetEntityItem(_enum.ItemPosType.ARMOR, slot) for slot in range(4)]
-        value = Radiation.resistanceOf(armor)
-    _resistances[entityId] = (_state.ticks, value)
+        armor = [itemComp.GetEntityItem(_enum.ItemPosType.ARMOR, slot) for slot in range(4)]
+    value = Radiation.resistanceOf(armor)
+    _resistances[entityId] = (_state.ticks + Radiation.RESISTANCE_TICKS, value)
     return value
 
 
 def canBeIrradiated(entityId):
     if not WorldSettings.enabled(Settings.RADIATION):
         return False
-    engineType = compFactory.CreateEngineType(entityId)
-    if not (engineType.GetEngineType() or 0) & _enum.EntityType.Mob:
+    if entityId in _state.spared:
         return False
+    engineType = compFactory.CreateEngineType(entityId)
     name = engineType.GetEngineTypeStr()
-    if name in Radiation.ENTITY_BLACKLIST or name in Radiation.IMMUNE_ENTITIES:
+    if not (engineType.GetEngineType() or 0) & _enum.EntityType.Mob \
+            or name in Radiation.ENTITY_BLACKLIST or name in Radiation.IMMUNE_ENTITIES:
+        if name:
+            _state.spared.add(entityId)
         return False
     if name == "minecraft:player" and compFactory.CreateGame(levelId).GetPlayerGameType(entityId) == _enum.GameType.Spectator:
         return False
@@ -198,8 +207,19 @@ def _checkDoses():
             _state.equipped.discard(entityId)
             continue
         _check(entityId, False)
-    for entityId in IrradiatedLand.residents():
-        if entityId not in done:
+
+
+def _checkResidents():
+    found = IrradiatedLand.entitiesAt(_state.ticks % Radiation.CHECK_PERIOD)
+    if not found:
+        return
+    handled = set(serverApi.GetPlayerList() or ())
+    handled.update(_state.contagion.tracked())
+    handled.update(_state.equipped)
+    for entityId, dimensionId in found:
+        if entityId in handled or entityId in _state.spared:
+            continue
+        if IrradiatedLand.isIrradiated(entityId, dimensionId):
             irradiate(entityId, IrradiatedLand.DOSE)
 
 
@@ -212,30 +232,88 @@ def _check(entityId, player):
         _applyDose(entityId, dose)
 
 
-def _contaminateNearby(entityId):
+def _vicinityBox(entityId):
     foot = compFactory.CreatePos(entityId).GetFootPos()
     if not foot:
-        return
+        return None
     size = compFactory.CreateCollisionBox(entityId).GetSize() or (0.6, 1.8)
     half = size[0] / 2.0 + Radiation.VICINITY_RANGE
     start = (foot[0] - half, foot[1] - Radiation.VICINITY_RANGE, foot[2] - half)
     end = (foot[0] + half, foot[1] + size[1] + Radiation.VICINITY_RANGE, foot[2] + half)
-    dimensionId = compFactory.CreateDimension(entityId).GetEntityDimensionId()
-    nearby = compFactory.CreateGame(levelId).GetEntitiesInSquareArea(None, start, end, dimensionId) or ()
-    contagion, now = _state.contagion, _state.ticks
-    for targetId in nearby:
-        if targetId == entityId or contagion.onCooldown(targetId, now):
-            continue
-        if canBeIrradiated(targetId) and contagion.tryVicinity(targetId, now):
+    return compFactory.CreateDimension(entityId).GetEntityDimensionId(), start, end
+
+
+def _looseBox(entityId):
+    foot = compFactory.CreatePos(entityId).GetFootPos()
+    if not foot:
+        return None
+    size = compFactory.CreateCollisionBox(entityId).GetSize() or (0.6, 1.8)
+    side = size[0] + 1.0
+    return (foot[0] - side, foot[1] - 1.0, foot[2] - side), (foot[0] + side, foot[1] + size[1] * 2.0 + 1.0, foot[2] + side)
+
+
+def _mayTouch(looseBox, start, end):
+    return looseBox is None or all(looseBox[0][axis] < end[axis] and looseBox[1][axis] > start[axis] for axis in range(3))
+
+
+def _catchable(targetId, now):
+    return targetId not in _state.spared and not _state.contagion.onCooldown(targetId, now) and canBeIrradiated(targetId)
+
+
+def _contaminateNearby(entityId, dimensionId, start, end, now):
+    caught = []
+    for targetId in compFactory.CreateGame(levelId).GetEntitiesInSquareArea(None, start, end, dimensionId) or ():
+        if targetId != entityId and _catchable(targetId, now) and _state.contagion.tryVicinity(targetId, now):
             _applyDose(targetId, _doseOf(targetId, _isPlayer(targetId)))
+            caught.append(targetId)
+    return caught
+
+
+def _spread(sources, now):
+    groups, seen = {}, set()
+    for entityId in sources:
+        if entityId in seen:
+            continue
+        seen.add(entityId)
+        box = _vicinityBox(entityId)
+        if box is None:
+            continue
+        dimensionId, start, end = box
+        cell = tuple(int(math.floor((start[axis] + end[axis]) / 2.0 / Radiation.VICINITY_GROUP)) for axis in range(3))
+        groups.setdefault((dimensionId, cell), []).append((entityId, start, end))
+    for (dimensionId, _cell), members in groups.items():
+        if len(members) == 1:
+            entityId, start, end = members[0]
+            _contaminateNearby(entityId, dimensionId, start, end, now)
+        else:
+            _spreadGroup(dimensionId, members, now)
+
+
+def _spreadGroup(dimensionId, members, now):
+    low = tuple(min(start[axis] for _entityId, start, _end in members) for axis in range(3))
+    high = tuple(max(end[axis] for _entityId, _start, end in members) for axis in range(3))
+    nearby = compFactory.CreateGame(levelId).GetEntitiesInSquareArea(None, low, high, dimensionId) or ()
+    waiting = dict((targetId, _looseBox(targetId)) for targetId in nearby if _catchable(targetId, now))
+    for entityId, start, end in members:
+        if not waiting:
+            return
+        if any(targetId != entityId and _mayTouch(box, start, end) for targetId, box in waiting.items()):
+            for targetId in _contaminateNearby(entityId, dimensionId, start, end, now):
+                waiting.pop(targetId, None)
 
 
 def _onTick(*_args):
-    _state.ticks += 1
+    now = _state.ticks
+    _state.ticks = now + 1
+    if _state.sources:
+        sources, _state.sources = _state.sources, []
+        _spread(sources, now)
     if _state.ticks % Radiation.CHECK_PERIOD == 0:
         _checkDoses()
+    _checkResidents()
     if _state.ticks % _PRUNE_PERIOD == 0:
         _state.contagion.prune(_state.ticks)
+        _state.spared.clear()
         _resistances.clear()
 
 
