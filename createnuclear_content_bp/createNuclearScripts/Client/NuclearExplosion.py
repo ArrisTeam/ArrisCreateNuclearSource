@@ -103,7 +103,7 @@ def _cameraPos():
 
 def _follow(cloud, camera):
     cloud.posComp.SetPosForClientEntity(camera)
-    offset = (cloud.base[0] - camera[0], cloud.base[1] - camera[1], cloud.base[2] - camera[2])
+    offset = (cloud.base[0] - camera[0], cloud.base[1] - camera[1], camera[2] - cloud.base[2])
     if offset != cloud.offset:
         cloud.offset = offset
         for name, value in zip(OFFSET_QUERIES, offset):

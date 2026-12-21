@@ -8,15 +8,18 @@ from ..QuModLibs.Client import clientApi, levelId
 from . import Lang, LocalComps
 from .EventListen import listenClientEvent
 from ..Shared import ReactorDisplay, ReactorHeat, ReactorInputs, SoundRange
+from ..Shared.Fluids import FLUIDS, langKey
 from ..Shared.Reactor import ALARM, CONTROLLER, FLUID_INPUT, OUTPUT
 from ..Shared.ReactorComponents import (ALARM_BEHAVIOURS, ALARM_COMPONENT, ALARM_COMPONENTS, CONTROLLER_BEHAVIOURS,
-                                        CONTROLLER_COMPONENT, CONTROLLER_COMPONENTS, FLUID_INPUT_COMPONENTS, OUTPUT_BEHAVIOURS,
-                                        OUTPUT_COMPONENTS)
+                                        CONTROLLER_COMPONENT, CONTROLLER_COMPONENTS, FLUID_INPUT_COMPONENT,
+                                        FLUID_INPUT_COMPONENTS, OUTPUT_BEHAVIOURS, OUTPUT_COMPONENTS)
 
 MIN_PLAY_SECONDS = 0.5
 RUNNING_REACH, ALARM_REACH = 16.0, 160.0
 GOGGLE_ROWS = 8
 PERCENT = "%%"
+EMPTY_TANK = "空"
+FLUID_IDS = frozenset(fluid for fluid, _flowing, _bucket, _texture in FLUIDS)
 _rowSegments = [False]
 
 
@@ -92,6 +95,20 @@ def controllerGoggles(ctx):
     return {"rows": rows[:GOGGLE_ROWS]}
 
 
+def fluidInputGoggles(ctx):
+    entity = ctx.get("entity")
+    comp = entity.getComponent(FLUID_INPUT_COMPONENT) if ctx.get("wearingGoggles") and entity is not None else None
+    if comp is None:
+        return None
+    amount = int(comp.amount or 0)
+    name = fluidName(comp.fluid) if comp.fluid and amount > 0 else EMPTY_TANK
+    return {"fluidContainer": [{"name": name, "current": max(amount, 0), "max": int(comp.capacity or 0)}]}
+
+
+def fluidName(fluid):
+    return Lang.text(langKey(fluid) if fluid in FLUID_IDS else ReactorDisplay.fluidLangKey(fluid))
+
+
 def _segmentRow(segments, color):
     return {"segments": [{"text": text, "color": part} for text, part in segments],
             "label": "", "value": "".join(text for text, _ in segments), "color": color}
@@ -144,10 +161,20 @@ def _onTryAddRod(args):
     _onTryPutRod(args)
 
 
+def _registerOutputPose():
+    from ..CreateSDK.ClientPlacements import CreativeMotorPlacement
+
+    class CreateNuclearReactorOutputPose(CreativeMotorPlacement):
+        BLOCK_ID = OUTPUT
+
+    return CreateNuclearReactorOutputPose
+
+
 def register(ctx):
     ctx.ext.registerBlock(CONTROLLER, components=CONTROLLER_COMPONENTS, behaviours=CONTROLLER_BEHAVIOURS)
     ctx.ext.registerBlock(FLUID_INPUT, components=FLUID_INPUT_COMPONENTS)
     ctx.ext.registerBlock(OUTPUT, components=OUTPUT_COMPONENTS, behaviours=OUTPUT_BEHAVIOURS)
+    _registerOutputPose()
     ctx.ext.registerBlock(ALARM, components=ALARM_COMPONENTS, behaviours=ALARM_BEHAVIOURS)
     if ctx.hasCapability("empty_hand_passthrough"):
         ctx.ext.registerEmptyHandPassthrough(CONTROLLER)
@@ -158,3 +185,4 @@ def register(ctx):
     _rowSegments[0] = ctx.hasCapability("goggle_row_segments")
     if ctx.hasCapability("goggle_info_providers"):
         ctx.ext.goggles.registerProvider(CONTROLLER, controllerGoggles)
+        ctx.ext.goggles.registerProvider(FLUID_INPUT, fluidInputGoggles)

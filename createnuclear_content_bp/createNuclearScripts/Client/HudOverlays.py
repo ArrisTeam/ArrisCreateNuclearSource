@@ -8,14 +8,16 @@ from ..Shared import HudOverlays
 from . import LocalComps
 from .EventListen import listenClientEvent
 
-PANEL_PATH = ("/variables_button_mappings_and_controls/safezone_screen_matrix/inner_matrix/safezone_screen_panel"
-              "/root_screen_panel/root_panel/createnuclear_overlays")
+SCREEN_PATH = "/variables_button_mappings_and_controls"
+PARENT_PATH = SCREEN_PATH + "/safezone_screen_matrix/inner_matrix/safezone_screen_panel/root_screen_panel/root_panel"
+PANEL_PATH = PARENT_PATH + "/createnuclear_overlays"
 VISION_PATH = PANEL_PATH + "/irradiated_vision"
 HELMET_PATH = PANEL_PATH + "/helmet_vision"
 FROST_PATH = PANEL_PATH + "/frost_vision"
 INSIDE_GRACE_SECONDS = 0.12
 QUERY_SECONDS = 0.1
 IDLE_QUERY_SECONDS = 0.5
+COVER_SECONDS = 0.5
 MAX_STEP_SECONDS = 0.25
 FIRST_PERSON = 0
 HEAD_SLOT = 0
@@ -92,6 +94,10 @@ def _inPowderSnow():
 class CreateNuclearHudOverlayProxy(CustomUIScreenProxy):
     def __init__(self, screenName, screenNode):
         super(CreateNuclearHudOverlayProxy, self).__init__(screenName, screenNode)
+        self._screen = None
+        self._parent = None
+        self._panel = None
+        self._nextCover = 0.0
         self._vision = None
         self._helmet = None
         self._frost = None
@@ -106,13 +112,16 @@ class CreateNuclearHudOverlayProxy(CustomUIScreenProxy):
 
     def OnCreate(self):
         node = self.GetScreenNode()
+        self._screen = node.GetBaseUIControl(SCREEN_PATH)
+        self._parent = node.GetBaseUIControl(PARENT_PATH)
+        self._panel = node.GetBaseUIControl(PANEL_PATH)
         self._vision = node.GetBaseUIControl(VISION_PATH)
         self._helmet = node.GetBaseUIControl(HELMET_PATH)
         self._frost = node.GetBaseUIControl(FROST_PATH)
         forgetState()
 
     def OnDestroy(self):
-        self._vision = self._helmet = self._frost = None
+        self._screen = self._parent = self._panel = self._vision = self._helmet = self._frost = None
 
     def OnTick(self):
         if self._vision is None or self._helmet is None or self._frost is None or not Presence.isReady("client"):
@@ -122,15 +131,32 @@ class CreateNuclearHudOverlayProxy(CustomUIScreenProxy):
         self._last = now
         irradiated, blocked, firstPerson, helmetTexture, spectator, inPowderSnow, canFreeze, _effects = playerState(now)
         self._alpha = HudOverlays.visionAlpha(self._alpha, irradiated, blocked, seconds)
-        self._showVision(self._alpha if firstPerson else 0.0)
-        self._showHelmet(helmetTexture if firstPerson else None)
         inNitrogen = now < _insideUntil[0]
         self._frozen = HudOverlays.frozenTicks(self._frozen, inNitrogen, spectator, seconds)
+        if now >= self._nextCover and (self._alpha > 0.0 or self._frozen > 0.0 or helmetTexture is not None):
+            self._nextCover = now + COVER_SECONDS
+            self._coverScreen()
+        self._showVision(self._alpha if firstPerson else 0.0)
+        self._showHelmet(helmetTexture if firstPerson else None)
         self._heartFrozen = HudOverlays.heartFrozenTicks(self._heartFrozen, inNitrogen, inPowderSnow, canFreeze,
                                                          spectator, seconds)
         _frozenTicks[0] = self._heartFrozen
         self._showFrost(HudOverlays.frostAlpha(self._frozen))
         _shared["busy"] = self._alpha > 0.0 or self._frozen > 0.0 or self._heartFrozen > 0.0
+
+    def _coverScreen(self):
+        if self._screen is None or self._parent is None or self._panel is None:
+            return
+        size, parentSize = self._screen.GetSize(), self._parent.GetSize()
+        if not all(value > 0.0 for value in tuple(size) + tuple(parentSize)):
+            return
+        pos = self._screen.GetGlobalPosition()
+        if HudOverlays.sameRect(self._panel.GetGlobalPosition(), self._panel.GetSize(), pos, size):
+            return
+        offset = HudOverlays.centerOffset(pos, size, self._parent.GetGlobalPosition(), parentSize)
+        for index, axis in enumerate(("x", "y")):
+            self._panel.SetFullSize(axis, {"followType": "none", "absoluteValue": float(size[index])})
+            self._panel.SetFullPosition(axis, {"followType": "none", "absoluteValue": offset[index]})
 
     def _showVision(self, alpha):
         alpha = round(alpha, 3)

@@ -10,6 +10,7 @@ STEPS = [
     ("armor_skin_layers", "Client.ArmorSkin:register", None),
     ("enriching", "Client.Enriching:register", None),
     ("reactor", "Client.Reactor:register", None),
+    ("reactor_frames", "Client.ReactorFrames:register", "fluid_column_style"),
     ("connected_textures", "Shared.CasingRegistration:register", None),
     ("reactor_blueprint", "Client.ReactorBlueprint:register", None),
     ("nuclear_explosion", "Client.NuclearExplosion:register", None),

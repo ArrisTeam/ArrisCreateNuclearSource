@@ -56,6 +56,14 @@ def heartFrozenTicks(frozen, inNitrogen, inPowderSnow, canFreeze, spectator, sec
     return frozenTicks(frozen, inPowderSnow and canFreeze, spectator, seconds, POWDER_SNOW_PER_SECOND)
 
 
+def centerOffset(pos, size, parentPos, parentSize):
+    return tuple(pos[axis] + size[axis] / 2.0 - parentPos[axis] - parentSize[axis] / 2.0 for axis in (0, 1))
+
+
+def sameRect(pos, size, otherPos, otherSize, tolerance=0.1):
+    return all(abs(a - b) <= tolerance for a, b in zip(tuple(pos) + tuple(size), tuple(otherPos) + tuple(otherSize)))
+
+
 def bodyCells(x, y, z):
     half = PLAYER_WIDTH / 2.0
     low = (x - half + INSIDE_DEFLATE, y + INSIDE_DEFLATE, z - half + INSIDE_DEFLATE)

@@ -27,6 +27,7 @@ FRAME_LEVEL_STATES = 16
 FRAME_FLUID_BOUNDS = {"start": (0.0, 9.0), "middle": (0.0, 16.0), "end": (4.0, 16.0), "none": (2.9, 9.9)}
 FRAME_LIQUID_BOTTOM = 4.0
 FRAME_LIQUID_TOP = 9.0
+FRAME_FILL_STEPS = 4096
 FRAME_PARTS = ("none", "start", "middle", "end")
 
 PATTERNS = OrderedDict([
@@ -160,6 +161,41 @@ def frameLevels(positions, ratio):
     top = max(pos[1] for pos in positions) * 16 + FRAME_LIQUID_TOP
     surface = bottom + ratio * (top - bottom)
     return [max(0, min(FRAME_LEVEL_MAX, int(math.ceil(surface - pos[1] * 16)))) for pos in positions]
+
+
+def frameFill(amount, capacity):
+    if capacity <= 0 or amount <= 0:
+        return 0
+    return max(1, min(FRAME_FILL_STEPS, int(math.ceil(float(amount) / capacity * FRAME_FILL_STEPS))))
+
+
+def frameSurface(positions, fill):
+    bottom = min(pos[1] for pos in positions) + FRAME_LIQUID_BOTTOM / 16.0
+    top = max(pos[1] for pos in positions) + FRAME_LIQUID_TOP / 16.0
+    return bottom + max(0.0, min(1.0, float(fill) / FRAME_FILL_STEPS)) * (top - bottom)
+
+
+def frameRuns(positions):
+    columns = {}
+    for x, y, z in positions:
+        columns.setdefault((x, z), []).append(y)
+    runs = []
+    for (x, z), ys in sorted(columns.items()):
+        ys.sort()
+        start = previous = ys[0]
+        for y in ys[1:]:
+            if y != previous + 1:
+                runs.append((x, z, start, previous))
+                start = y
+            previous = y
+        runs.append((x, z, start, previous))
+    return runs
+
+
+def runLiquid(lowY, lowPart, highY, highPart, surface):
+    low = lowY + FRAME_FLUID_BOUNDS[lowPart][0] / 16.0
+    high = highY + FRAME_FLUID_BOUNDS[highPart][1] / 16.0
+    return low, max(0.0, min(high, surface) - low)
 
 
 def frameLevelState(pixels):

@@ -3,6 +3,7 @@
 import math
 import time
 
+from ..CreateSDK.ChunkTouch import touchChunk
 from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import IrradiatedLand, Radiation
@@ -24,6 +25,7 @@ _phases = {}
 _jobs = []
 _unsaved = set()
 _loaded = {}
+_repairs = {}
 _tick = [0]
 
 
@@ -46,7 +48,7 @@ class _Job(object):
 
 
 def register(_ctx):
-    for container in (_zones, _phases, _unsaved, _loaded):
+    for container in (_zones, _phases, _unsaved, _loaded, _repairs):
         container.clear()
     del _jobs[:]
     extraData = compFactory.CreateExtraData(levelId)
@@ -59,6 +61,8 @@ def register(_ctx):
             continue
         for chunkPos, records in entries:
             _records(dimensionId, chunkPos, records)
+            if records:
+                _repairs.setdefault(dimensionId, set()).add(chunkPos)
     for record in extraData.GetExtraData(JOBS_KEY) or []:
         try:
             dimensionId, centerPos, radius, pending = record
@@ -155,7 +159,7 @@ def _isConverting(dimensionId, pos):
 
 def _onTick(_args=None):
     _tick[0] += 1
-    if not _jobs:
+    if not _jobs and not _repairs:
         return
     deadline = _clock() + BUDGET
     for job in list(_jobs):
@@ -171,6 +175,8 @@ def _onTick(_args=None):
             _saveJobs()
             if job.failed:
                 diagnostic("irradiated land: %d columns not set around %r" % (job.failed, job.center))
+    if _repairs:
+        _repair(deadline)
 
 
 def _work(job, deadline):
@@ -215,16 +221,44 @@ def _paint(job, chunkPos):
     dimensionId = job.dimensionId
     if not _isLoaded(dimensionId, chunkPos):
         return
+    job.failed += _paintCells(chunkPos, dimensionId, IrradiatedLand.cellsIn(chunkPos, job.center, job.radius))
+    job.pending.remove(chunkPos)
+
+
+def _paintCells(chunkPos, dimensionId, cells):
+    if not cells:
+        return 0
     minY, maxY = _heights(dimensionId)
-    cells = IrradiatedLand.cellsIn(chunkPos, job.center, job.radius)
     biome = compFactory.CreateBiome(levelId)
-    if cells:
-        _materialize(biome, chunkPos, dimensionId)
+    _materialize(biome, chunkPos, dimensionId)
+    failed = 0
     for x, z in cells:
         if not biome.SetBiomeByVolume((x, minY, z), (x + IrradiatedLand.CELL - 1, maxY, z + IrradiatedLand.CELL - 1),
                                       IrradiatedLand.BIOME, dimensionId):
-            job.failed += 1
-    job.pending.remove(chunkPos)
+            failed += 1
+    touchChunk(dimensionId, chunkPos[0], chunkPos[1])
+    return failed
+
+
+def _repair(deadline):
+    biome = compFactory.CreateBiome(levelId)
+    for dimensionId, chunks in list(_repairs.items()):
+        loaded = _loadedChunks(dimensionId)
+        minY = _heights(dimensionId)[0]
+        for chunkPos in [chunkPos for chunkPos in chunks if chunkPos in loaded]:
+            if _clock() > deadline:
+                return
+            chunks.discard(chunkPos)
+            records = (_zones.get(dimensionId) or {}).get(IrradiatedLand.chunkKey(chunkPos))
+            if not records or _isPending(dimensionId, chunkPos):
+                continue
+            cells = sorted(IrradiatedLand.parseKey(key) for key in records)
+            if biome.GetBiomeName((cells[0][0], minY, cells[0][1]), dimensionId) != IrradiatedLand.BIOME_NAME:
+                failed = _paintCells(chunkPos, dimensionId, cells)
+                if failed:
+                    diagnostic("irradiated land: %d columns not restored to the irradiated biome in chunk %r" % (failed, chunkPos))
+        if not chunks:
+            del _repairs[dimensionId]
 
 
 def restore(dimensionId, pos):
@@ -246,6 +280,8 @@ def restore(dimensionId, pos):
             if not biome.SetBiomeByVolume((x, start, z), (x + IrradiatedLand.CELL - 1, end, z + IrradiatedLand.CELL - 1),
                                           name, dimensionId):
                 failed.add(name)
+    if records:
+        touchChunk(dimensionId, chunkPos[0], chunkPos[1])
     if failed:
         diagnostic("irradiated land: cannot restore biomes %s in chunk %s" % (sorted(failed), key))
     _forget(dimensionId, chunkPos)

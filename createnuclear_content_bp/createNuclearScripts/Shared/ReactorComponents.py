@@ -29,6 +29,8 @@ class CreateNuclearReactorControllerComponent(Component):
     display = Field(default="", synced=True)
     owner = Field(default="", persistent=True)
     fluidLock = Field(default="", persistent=True)
+    frameFluid = Field(default="", synced=True)
+    frameFill = Field(default=0, synced=True)
 
 
 @registerComponent

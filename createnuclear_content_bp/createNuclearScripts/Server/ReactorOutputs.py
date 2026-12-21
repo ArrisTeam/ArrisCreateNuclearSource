@@ -63,6 +63,14 @@ def _provider(dimensionId, pos):
     return speed
 
 
+def _showSpeed(entity, key):
+    producer = entity.getComponent("StressProducerComponent") if entity is not None else None
+    if producer is not None:
+        speed = _provider(key[0], key[1])()
+        if producer.generatedSpeed != speed:
+            producer.generatedSpeed = speed
+
+
 def setSpeed(dimensionId, pos, speed):
     key = (dimensionId, tuple(pos))
     if key not in _targets or _targets[key] == speed:
@@ -72,6 +80,7 @@ def setSpeed(dimensionId, pos, speed):
     comp = entity.getComponent(OUTPUT_COMPONENT) if entity is not None else None
     if comp is not None:
         comp.speed = speed
+    _showSpeed(entity, key)
     _ext[0].kinetics.requestGeneratorUpdate(tuple(pos), dimensionId)
 
 
@@ -112,6 +121,7 @@ def register(ctx):
             _targets[(dimensionId, pos)] = int(comp.speed or 0) if comp is not None else 0
             ext.kinetics.setSpeedProvider(pos, dimensionId, _provider(dimensionId, pos))
             ext.kinetics.setStressCapacity(pos, dimensionId, OUTPUT_STRESS_PER_RPM)
+            _showSpeed(entity, (dimensionId, pos))
 
         def onEntityRemoved(self, entity):
             _forget(entity)

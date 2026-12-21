@@ -231,7 +231,6 @@ def _onPlaced(args):
         _later(_assembleAt, pos, dimensionId)
         return
     if name == Reactor.FRAME:
-        ReactorFrames.forgetFrame(pos, dimensionId)
         _later(updateFramePart, pos, dimensionId)
     _later(_afterPartPlaced, pos, dimensionId, name != REINFORCED_GLASS, playerId)
 
