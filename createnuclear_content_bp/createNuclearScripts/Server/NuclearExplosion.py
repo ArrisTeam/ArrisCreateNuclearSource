@@ -4,7 +4,7 @@ import math
 import random
 import time
 
-from ..CreateSDK.BlockRemoval import CreateBlockInitComponent, onBlockRemove
+from ..CreateSDK.BlockRemoval import CreateBlockInitComponent, ServerWorld, onBlockRemove
 from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Server import Call, System as GameSystem, levelId, serverApi
 from ..Shared import NuclearExplosion, Radiation, Settings
@@ -280,9 +280,10 @@ def _containerItems(pos, dimensionId, name):
 def _removeBlock(pos, dimensionId, block):
     name = block["name"]
     if name in CreateBlockInitComponent:
-        onBlockRemove({"x": pos[0], "y": pos[1], "z": pos[2], "dimension": dimensionId, "dimensionId": dimensionId,
-                       "fullName": name, "auxValue": block.get("aux", 0)})
         _blockInfo.SetBlockNew(pos, AIR_BLOCK, 0, dimensionId, False, True)
+        if ServerWorld().getEntityByPos(pos, dimensionId) is not None and _nameAt(pos, dimensionId) != name:
+            onBlockRemove({"x": pos[0], "y": pos[1], "z": pos[2], "dimension": dimensionId, "dimensionId": dimensionId,
+                           "fullName": name, "auxValue": block.get("aux", 0)})
         return
     items = [] if name.endswith("shulker_box") or name == TNT else _containerItems(pos, dimensionId, name)
     _blockInfo.SetBlockNew(pos, AIR_BLOCK, 0, dimensionId, False, True)

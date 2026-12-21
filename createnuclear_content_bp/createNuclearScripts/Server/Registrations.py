@@ -3,6 +3,7 @@
 STEPS = [
     ("world_settings", "Server.WorldSettings:register", None),
     ("ore_fortune", "Server.OreFortune:register", None),
+    ("silk_touch", "Server.SilkTouch:register", None),
     ("smelting", "Server.Smelting:register", None),
     ("explosion_drops", "Server.ExplosionDrops:register", None),
     ("palette_placements", "Server.Palettes:register", None),

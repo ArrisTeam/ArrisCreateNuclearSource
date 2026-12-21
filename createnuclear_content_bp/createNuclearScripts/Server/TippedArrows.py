@@ -15,6 +15,7 @@ DISPENSER_REACH = 1.6
 _DISPENSERS = ("minecraft:dispenser",)
 _pending = set()
 _shots = {}
+_taken = set()
 _tips = {}
 _dispensed = []
 _orphans = []
@@ -193,6 +194,9 @@ def _onArrowHurt(args):
 def _onArrowPickup(args):
     arrowId = args.get("arrowId")
     playerId = args.get("playerId")
+    if arrowId in _taken:
+        args["cancel"] = True
+        return
     potion = _potionOf(arrowId)
     if potion is None or not playerId:
         return
@@ -200,6 +204,7 @@ def _onArrowPickup(args):
     itemComp = compFactory.CreateItem(playerId)
     if itemComp.SpawnItemToPlayerInv(stack(potion, _holdsLauncher(itemComp), 1), playerId):
         _shots.pop(arrowId, None)
+        _taken.add(arrowId)
         DestroyEntity(arrowId)
         pos = compFactory.CreatePos(playerId).GetFootPos()
         if pos:
@@ -210,6 +215,7 @@ def _onArrowPickup(args):
 
 def _onArrowRemoved(args):
     _shots.pop(args.get("id"), None)
+    _taken.discard(args.get("id"))
 
 
 def _onTippedContainer(args):
@@ -224,9 +230,7 @@ def _onTippedContainer(args):
     old, new = args.get("oldItemDict") or {}, args.get("newItemDict") or {}
     name = new.get("newItemName")
     if name in TippedArrows.ARROWS:
-        slot = args.get("slot")
-        item = stack(TippedArrows.ARROWS[name], True, int(new.get("count") or 1))
-        _game().AddTimer(0.0, _setContainerSlot, item, slot, pos, dimensionId)
+        _game().AddTimer(0.0, _convertSlot, args.get("slot"), pos, dimensionId)
         return
     potion = TippedArrows.markedPotion(old.get("extraId"))
     if potion and int(new.get("count") or 0) < int(old.get("count") or 0):
@@ -235,8 +239,12 @@ def _onTippedContainer(args):
         _matchDispensed()
 
 
-def _setContainerSlot(item, slot, pos, dimensionId):
-    compFactory.CreateItem(levelId).SpawnItemToContainer(item, slot, pos, dimensionId)
+def _convertSlot(slot, pos, dimensionId):
+    itemComp = compFactory.CreateItem(levelId)
+    item = itemComp.GetContainerItem(pos, slot, dimensionId, True) or {}
+    potion = TippedArrows.ARROWS.get(item.get("newItemName"))
+    if potion is not None:
+        itemComp.SpawnItemToContainer(stack(potion, True, int(item.get("count") or 1)), slot, pos, dimensionId)
 
 
 def _matchDispensed():

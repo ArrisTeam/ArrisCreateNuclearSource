@@ -6,7 +6,6 @@ from ..CreateSDK.Log import diagnostic
 from ..CreateSDK.WorldFx import playWorldSound
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared.Enriching import CAMPFIRE, CAMPFIRE_LIT_AUX, DIRECTIONS, LIT
-from .Drops import normalizeAux
 from .EventListen import listenServerEvent
 from .Radiation import contaminate
 from .UseCooldown import cooledDown
@@ -45,7 +44,6 @@ def register(ctx):
     listenServerEvent("ProjectileDoHitEffectEvent", _onProjectileHit)
     listenServerEvent("ItemUseOnAfterServerEvent", _onItemUsedOn)
     listenServerEvent("ServerItemUseOnEvent", _onIgnite)
-    listenServerEvent("DestroyBlockEvent", _onDestroyBlock)
 
 
 def _checkLitAux():
@@ -212,8 +210,3 @@ def _dowse(pos, dimensionId):
         _setCampfireLit(pos, dimensionId, False)
         playWorldSound("random.fizz", (pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5), dimensionId, 0.5,
                        2.6 + (_random.random() - _random.random()) * 0.8)
-
-
-def _onDestroyBlock(args):
-    if args.get("fullName") == CAMPFIRE:
-        normalizeAux(args, (CAMPFIRE,))

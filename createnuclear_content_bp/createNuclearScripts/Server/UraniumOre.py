@@ -2,7 +2,6 @@
 
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import UraniumOre
-from .Drops import normalizeAux
 from .EventListen import listenServerEvent
 
 compFactory = serverApi.GetEngineCompFactory()
@@ -14,7 +13,6 @@ def register(_ctx):
     listenServerEvent("StepOnBlockServerEvent", _onStepOn)
     listenServerEvent("ServerBlockUseEvent", _onUse)
     listenServerEvent("BlockRandomTickServerEvent", _onRandomTick)
-    listenServerEvent("DestroyBlockEvent", _onDestroyBlock)
 
 
 def _setLit(pos, dimensionId, lit):
@@ -49,8 +47,3 @@ def _onUse(args):
 def _onRandomTick(args):
     if args.get("fullName") in _ORES and args.get("auxValue"):
         _setLit((args["posX"], args["posY"], args["posZ"]), args.get("dimensionId", 0), False)
-
-
-def _onDestroyBlock(args):
-    if args.get("fullName") in _ORES:
-        normalizeAux(args, _ORES)

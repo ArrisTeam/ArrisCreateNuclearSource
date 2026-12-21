@@ -2,22 +2,10 @@
 
 import random
 
-from ..QuModLibs.Server import DestroyEntity, System as GameSystem, levelId, serverApi
+from ..QuModLibs.Server import System as GameSystem, serverApi
 from ..Shared import DropSpread
 
 compFactory = serverApi.GetEngineCompFactory()
-
-
-def normalizeAux(args, names):
-    itemComp = compFactory.CreateItem(levelId)
-    for entityId in args.get("dropEntityIds") or ():
-        item = itemComp.GetDroppedItem(entityId)
-        if not item or item.get("newItemName") not in names or not item.get("newAuxValue"):
-            continue
-        pos = compFactory.CreatePos(entityId).GetPos()
-        DestroyEntity(entityId)
-        GameSystem.CreateEngineItemEntity({"newItemName": item["newItemName"], "newAuxValue": 0,
-                                           "count": item.get("count", 1)}, args.get("dimensionId", 0), pos)
 
 
 def dropItemStack(item, dimensionId, pos):

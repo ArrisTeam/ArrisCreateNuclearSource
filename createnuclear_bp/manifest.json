@@ -5,9 +5,9 @@
     "description": "机械动力：原子核动 本体行为包（设置页与更新日志，内容在前置包）。移植自 Create Nuclear Team 的 JE 模组 Create Nuclear（github.com/Create-Nuclear-Team/CreateNuclearForge）：为机械动力加入铀、铅、钍等矿物与提炼流程、核反应堆与辐射防护。按 GNU GPL-3.0 授权，不提供任何担保。",
     "uuid": "49671ce1-e462-4e33-9649-0c63fde78017",
     "version": [
-      1,
+      2,
       0,
-      78
+      0
     ],
     "min_engine_version": [
       1,
@@ -21,9 +21,9 @@
       "description": "",
       "uuid": "0ad3f3d2-167f-4580-b7ec-c19802718083",
       "version": [
-        1,
+        2,
         0,
-        78
+        0
       ]
     }
   ]
