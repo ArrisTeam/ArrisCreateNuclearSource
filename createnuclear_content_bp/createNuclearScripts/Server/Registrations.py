@@ -31,4 +31,5 @@ STEPS = [
     ("reactor_display_sources", "Server.ReactorDisplaySources:register", "display_sources"),
     ("armor_equip", "Server.ArmorEquip:register", None),
     ("advancements", "Server.Advancements:register", None),
+    ("copycat_materials", "Shared.CopycatMaterials:register", None),
 ]

@@ -19,4 +19,5 @@ STEPS = [
     ("tipped_arrows", "Client.TippedArrows:register", None),
     ("hud_overlays", "Client.HudOverlays:register", None),
     ("ponder", "Client.Ponder:register", None),
+    ("copycat_materials", "Shared.CopycatMaterials:register", None),
 ]
