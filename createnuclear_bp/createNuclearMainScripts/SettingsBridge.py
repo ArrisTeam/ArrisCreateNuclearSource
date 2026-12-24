@@ -6,7 +6,7 @@ from . import ChangelogScreen
 ClientSystem = clientApi.GetClientSystemCls()
 compFactory = clientApi.GetEngineCompFactory()
 
-VERSION = (2, 0, 2)
+VERSION = (2, 0, 3)
 MOD_NAMESPACE = "createnuclear"
 MOD_NAME = "机械动力：原子核动"
 MOD_ICON = "textures/createnuclear/items/uranium_rod"

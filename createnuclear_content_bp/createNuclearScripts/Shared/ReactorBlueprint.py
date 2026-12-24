@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import json
 from collections import OrderedDict
 
 from .ReactorInputs import ROD_ITEMS
@@ -116,5 +117,31 @@ def withCells(userData, cells):
     return withPattern(userData, normalize(pattern) or patternOf(userData))
 
 
-def blueprintItem(pattern):
-    return {"newItemName": BLUEPRINT, "newAuxValue": 0, "count": 1, "userData": withPattern(None, pattern)}
+def _engineText(value):
+    if isinstance(value, dict):
+        return dict((_engineText(key), _engineText(item)) for key, item in value.items())
+    if isinstance(value, list):
+        return [_engineText(item) for item in value]
+    return value if isinstance(value, str) or not isinstance(value, type(u"")) else value.encode("utf-8")
+
+
+def itemData(item):
+    kept = dict((key, item[key]) for key in ("extraId", "customTips") if item.get(key))
+    userData = dict((key, value) for key, value in (item.get("userData") or {}).items() if key != PATTERN_KEY)
+    if userData:
+        kept["userData"] = userData
+    try:
+        return json.dumps(kept, sort_keys=True) if kept else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+def blueprintItem(pattern, data=""):
+    try:
+        item = _engineText(json.loads(data)) if data else {}
+    except ValueError:
+        item = {}
+    if not isinstance(item, dict):
+        item = {}
+    item.update({"newItemName": BLUEPRINT, "newAuxValue": 0, "count": 1, "userData": withPattern(item.get("userData"), pattern)})
+    return item

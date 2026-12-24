@@ -21,7 +21,10 @@ CHILD_PARTICLE_RANGE = 32.0
 DARK_BRIGHTNESS = 0.37
 DARK_TINT, DARK_TINT_COLOR = 0.15, (255, 140, 140)
 OFFSET_QUERIES = ("query.mod.nuke_dx", "query.mod.nuke_dy", "query.mod.nuke_dz")
+STOP_MIN_SECONDS, STOP_MIN_FRAMES = 0.5, 15
 _clouds = []
+_sounds = []
+_frames = [0]
 _dark = {"enabled": False, "level": 0.0}
 
 
@@ -30,8 +33,9 @@ def _baseOf(origin):
 
 
 class _Cloud(object):
-    def __init__(self, entityId, origin, size, started):
+    def __init__(self, entityId, origin, size, started, flashed):
         self.entityId = entityId
+        self.flashed = flashed
         self.origin = origin
         self.base = _baseOf(origin)
         self.following = True
@@ -54,9 +58,22 @@ class _Cloud(object):
             ticks > Rules.SOUND_START_TICK + self.lifetime + Rules.RUMBLE_FADE_TICKS
 
 
+class _Sound(object):
+    def __init__(self, name, musicId):
+        self.name, self.musicId = name, musicId
+        self.startedAt, self.startedFrame = time.time(), _frames[0]
+        self.fade = None
+        self.endsAt = None
+
+    def stoppable(self, now):
+        return now - self.startedAt >= STOP_MIN_SECONDS and _frames[0] - self.startedFrame >= STOP_MIN_FRAMES
+
+
 def register(_ctx):
     listenClientEvent("OnScriptTickClient", _tick)
     listenClientEvent("GameRenderTickEvent", _onRenderTick)
+    listenClientEvent("DimensionChangeClientEvent", _onDimensionChanged)
+    listenClientEvent("UnLoadClientAddonScriptsBefore", _onUnload)
 
 
 def _flashEnabled():
@@ -72,8 +89,8 @@ def _audio():
 
 
 @AllowCall
-def CreateNuclearNukeCloud(x, y, z, size):
-    if not all(_number(value) for value in (x, y, z, size)) or not 0 < size <= MAX_SIZE:
+def CreateNuclearNukeCloud(x, y, z, size, flashed):
+    if not all(_number(value) for value in (x, y, z, size)) or not 0 < size <= MAX_SIZE or not isinstance(flashed, bool):
         return
     origin = (float(x), float(y), float(z))
     camera = _cameraPos()
@@ -82,7 +99,7 @@ def CreateNuclearNukeCloud(x, y, z, size):
         return
     compFactory = clientApi.GetEngineCompFactory()
     compFactory.CreateModel(entityId).SetEntityShadowShow(False)
-    cloud = _Cloud(entityId, origin, size, time.time())
+    cloud = _Cloud(entityId, origin, size, time.time(), flashed)
     cloud.posComp = compFactory.CreatePos(entityId)
     cloud.queryComp = query = compFactory.CreateQueryVariable(entityId)
     values = (("query.mod.nuke_scale", Rules.cloudScale(size)), ("query.mod.nuke_lifetime", float(cloud.lifetime)))
@@ -111,6 +128,7 @@ def _follow(cloud, camera):
 
 
 def _onRenderTick(_args=None):
+    _frames[0] += 1
     if not _clouds:
         return
     camera = None
@@ -131,7 +149,7 @@ def _playRinging(cloud):
     playerPos = clientApi.GetEngineCompFactory().CreatePos(playerId).GetPos()
     volume = 1.0 - _distance(playerPos, cloud.origin) / Rules.RINGING_RANGE if playerPos else 0.0
     if volume > 0:
-        cloud.sounds[RINGING] = _audio().PlayCustomMusic(RINGING, (0.0, 0.0, 0.0), volume, 1.0, False, playerId)
+        _playSound(cloud, RINGING, volume, False, playerId)
 
 
 def _startEmitters(cloud):
@@ -170,10 +188,29 @@ def _once(cloud, key, ready):
     return False
 
 
-def _stopSound(cloud, name, fadeSeconds):
-    musicId = cloud.sounds.pop(name, None)
+def _playSound(cloud, name, volume, loop, playerId):
+    musicId = _audio().PlayCustomMusic(name, (0.0, 0.0, 0.0), volume, 1.0, loop, playerId)
     if musicId:
-        _audio().StopCustomMusicById(musicId, fadeSeconds)
+        cloud.sounds[name] = sound = _Sound(name, musicId)
+        _sounds.append(sound)
+
+
+def _stopSound(cloud, name, fadeSeconds):
+    sound = cloud.sounds.pop(name, None)
+    if sound:
+        sound.fade = fadeSeconds
+
+
+def _settleSounds(now, leaving=False):
+    for sound in list(_sounds):
+        if sound.fade is not None and (leaving or sound.stoppable(now)):
+            if sound.endsAt is None:
+                _audio().StopCustomMusicById(sound.musicId, sound.fade)
+            else:
+                _audio().StopCustomMusic(sound.name, sound.fade)
+            sound.endsAt, sound.fade = now + sound.fade, None
+        if sound.endsAt is not None and now >= sound.endsAt:
+            _sounds.remove(sound)
 
 
 def _advance(cloud, ticks, playerId):
@@ -181,8 +218,8 @@ def _advance(cloud, ticks, playerId):
     if _once(cloud, "emitters", Rules.BALL_TICKS <= ticks < lifetime - Rules.CLOUD_FADE_TICKS):
         _startEmitters(cloud)
     if _once(cloud, "sounds", ticks >= Rules.SOUND_START_TICK):
-        cloud.sounds[MAIN] = _audio().PlayCustomMusic(MAIN, (0.0, 0.0, 0.0), 1.0, 1.0, False, playerId)
-        cloud.sounds[RUMBLE] = _audio().PlayCustomMusic(RUMBLE, (0.0, 0.0, 0.0), 1.0, 1.0, True, playerId)
+        _playSound(cloud, MAIN, 1.0, False, playerId)
+        _playSound(cloud, RUMBLE, 1.0, True, playerId)
     if _once(cloud, "ringing_fade", ticks >= Rules.RINGING_FADES_AT):
         _stopSound(cloud, RINGING, (Rules.RINGING_TICKS - Rules.RINGING_FADES_AT) * TICK_SECONDS)
     if _once(cloud, "main_cut", ticks >= Rules.SOUND_START_TICK + Rules.mainSoundTicks(lifetime)):
@@ -215,21 +252,41 @@ def _applyDarkness(level):
 
 
 def _tick(_args=None):
-    if not _clouds and not _dark["enabled"]:
+    if not _clouds and not _sounds and not _dark["enabled"]:
         return
     now = time.time()
     playerId = clientApi.GetLocalPlayerId()
     playerPos = clientApi.GetEngineCompFactory().CreatePos(playerId).GetPos()
     level = 0.0
-    flash = _flashEnabled()
     for cloud in list(_clouds):
         ticks = cloud.ticks(now)
         _advance(cloud, ticks, playerId)
         _toggleEmitters(cloud, playerPos)
-        level = max(level, Rules.darkness(ticks, cloud.lifetime) * ((1.0 - Rules.flash(ticks)) if flash else 1.0))
+        level = max(level, Rules.darkness(ticks, cloud.lifetime) * ((1.0 - Rules.flash(ticks)) if cloud.flashed else 1.0))
         if cloud.finished(ticks):
             _clouds.remove(cloud)
+    _settleSounds(now)
     _applyDarkness(level)
+
+
+def _onDimensionChanged(_args=None):
+    _clear()
+
+
+def _onUnload(_args=None):
+    _clear(True)
+
+
+def _clear(leaving=False):
+    for cloud in _clouds:
+        _stopEmitters(cloud)
+        if cloud.following:
+            LoaderSystem.getSystem().DestroyClientEntity(cloud.entityId)
+    del _clouds[:]
+    for sound in _sounds:
+        sound.fade = 0.0
+    _settleSounds(time.time(), leaving)
+    _applyDarkness(0.0)
 
 
 def active():

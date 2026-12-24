@@ -60,6 +60,7 @@ YELLOWCAKE_FOOD = {"nutrition": 20, "saturation": 0.3, "effectSeconds": 30, "eff
 
 ENTITY_BLACKLIST = frozenset(("minecraft:armor_stand",))
 IMMUNE_ENTITIES = IRRADIATED_ANIMALS
+EFFECT_PROOF = frozenset(("minecraft:wither", "minecraft:ender_dragon"))
 
 
 def itemDose(item):

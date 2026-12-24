@@ -20,46 +20,38 @@ SURVIVES = frozenset("createnuclear:" + name for name in (
 DECAYS = frozenset(ORES) | frozenset(SLABS) | frozenset((ENRICHING_CAMPFIRE,))
 HANDLED = SURVIVES | DECAYS
 
+BLOCK_BLAST = "block"
 POWERS = {
-    "minecraft:tnt": 4.0,
-    "minecraft:tnt_minecart": 4.0,
+    BLOCK_BLAST: 5.0,
     "minecraft:creeper": 3.0,
     "minecraft:creeper/charged": 6.0,
     "minecraft:ender_crystal": 6.0,
-    "minecraft:fireball": 1.0,
-    "minecraft:wither_skull": 1.0,
-    "minecraft:wither_skull_dangerous": 1.0,
     "minecraft:wither": 7.0,
 }
-NO_DECAY = frozenset(("minecraft:tnt", "minecraft:tnt_minecart"))
+ENGINE_SOURCES = frozenset((
+    "minecraft:tnt", "minecraft:tnt_minecart", "minecraft:fireball", "minecraft:wither_skull", "minecraft:wither_skull_dangerous",
+    "minecraft:wind_charge_projectile", "minecraft:breeze_wind_charge_projectile",
+))
 ROD_INPUT = "createnuclear:reactor_rod_input"
-MIN_RADIUS = 1.0
-MAX_RADIUS = 16.0
-SOURCE_REACH = 1.5
+SOURCE_REACH = 2
 CHARGED_CREEPER = "minecraft:creeper/charged"
 CHARGE_EVENT = "minecraft:become_charged"
 CHARGED_KEY = "createnuclear:charged"
 
 
-def radius(sourceType, center, positions):
-    power = POWERS.get(sourceType)
-    if power:
-        return power
-    far = 0.0
-    for x, y, z in positions:
-        dx, dy, dz = x + 0.5 - center[0], y + 0.5 - center[1], z + 0.5 - center[2]
-        far = max(far, (dx * dx + dy * dy + dz * dz) ** 0.5)
-    return max(MIN_RADIUS, min(MAX_RADIUS, far))
+def source(center, found):
+    known = [((foot[0] - center[0]) ** 2 + (foot[2] - center[2]) ** 2, name) for name, foot in found
+             if name in POWERS or name in ENGINE_SOURCES]
+    return min(known)[1] if known else None
 
 
 def _kept(count, radius, random):
-    chance = 1.0 / max(MIN_RADIUS, radius)
-    return sum(1 for _ in range(count) if random() <= chance)
+    return sum(1 for _ in range(count) if random() <= 1.0 / radius)
 
 
 def drops(name, states, radius, random, randint):
     if name in SURVIVES:
-        return [(name, 1)] if random() <= 1.0 / max(MIN_RADIUS, radius) else []
+        return [(name, 1)] if random() <= 1.0 / radius else []
     if name in ORES:
         item, low, high = ORES[name][:3]
         count = _kept(randint(low, high), radius, random)

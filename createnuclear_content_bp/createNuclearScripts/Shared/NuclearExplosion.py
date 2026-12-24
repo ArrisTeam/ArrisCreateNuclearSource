@@ -7,6 +7,7 @@ CHUNK_SPAN = 15
 FIRE_CHANCE = 0.15
 MIN_TICKS = 40
 CUBES_PER_TICK = 3
+SYNCED_SPEED = 3.9
 NOISE_BOUND = 1.05
 
 _P = (
@@ -233,6 +234,10 @@ def blast(originPos, entityPos, size, radius, isPlayer, immune):
         return damage, (0.0, 0.0, 0.0)
     scale = damage * 0.1 * fling / length
     return damage, (dx * scale, dy * scale, dz * scale)
+
+
+def syncedMotion(motion):
+    return tuple(max(-SYNCED_SPEED, min(SYNCED_SPEED, value)) for value in motion)
 
 
 def cloudHeight(originY, radius, minY, destroyable):

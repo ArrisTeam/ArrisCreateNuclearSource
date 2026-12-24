@@ -1,21 +1,20 @@
 # -*- coding: utf-8 -*-
 
-import math
 import time
 
+from ..CreateSDK.ClientInteractions import registerBlockUseInterceptor, syncNow
 from ..CreateSDK.Ecs import System, registerSystem
-from ..QuModLibs.Client import clientApi, levelId
-from . import Lang, LocalComps
+from ..QuModLibs.Client import clientApi
+from . import Lang
 from .EventListen import listenClientEvent
+from .LoopingSounds import LoopingSounds, listener
 from ..Shared import ReactorDisplay, ReactorHeat, ReactorInputs, SoundRange
 from ..Shared.Fluids import FLUIDS, langKey
 from ..Shared.Reactor import ALARM, CONTROLLER, FLUID_INPUT, OUTPUT
-from ..Shared.ReactorComponents import (ALARM_BEHAVIOURS, ALARM_COMPONENT, ALARM_COMPONENTS, CONTROLLER_BEHAVIOURS,
-                                        CONTROLLER_COMPONENT, CONTROLLER_COMPONENTS, FLUID_INPUT_COMPONENT,
-                                        FLUID_INPUT_COMPONENTS, OUTPUT_BEHAVIOURS, OUTPUT_COMPONENTS)
+from ..Shared.ReactorComponents import (ALARM_BEHAVIOURS, ALARM_COMPONENTS, CONTROLLER_BEHAVIOURS, CONTROLLER_COMPONENT,
+                                        CONTROLLER_COMPONENTS, FLUID_INPUT_COMPONENT, FLUID_INPUT_COMPONENTS, OUTPUT_BEHAVIOURS,
+                                        OUTPUT_COMPONENTS)
 
-MIN_PLAY_SECONDS = 0.5
-RUNNING_REACH, ALARM_REACH = 16.0, 160.0
 GOGGLE_ROWS = 8
 PERCENT = "%%"
 EMPTY_TANK = "空"
@@ -23,55 +22,10 @@ FLUID_IDS = frozenset(fluid for fluid, _flowing, _bucket, _texture in FLUIDS)
 _rowSegments = [False]
 
 
-class _LoopingSounds(object):
-    def __init__(self, sound, reach):
-        self.sound = sound
-        self.reach = reach
-        self.playing = {}
-        self.stopping = {}
-
-    def _stop(self, key):
-        current = self.playing.pop(key)
-        self.stopping[current[0]] = current[1]
-
-    def set(self, key, blockPos, wanted, now, listener=None):
-        current = self.playing.get(key)
-        if not wanted or not blockPos:
-            if current is not None:
-                self._stop(key)
-            return
-        if (current is not None and current[2] == SoundRange.POSITIONAL) or not listener or not listener[1]:
-            return
-        center = (blockPos[0] + 0.5, blockPos[1] + 0.5, blockPos[2] + 0.5)
-        distance = math.sqrt(sum((a - b) ** 2 for a, b in zip(listener[1], center)))
-        band = SoundRange.bandOf(distance, self.reach, current[2] if current is not None else None)
-        if current is not None:
-            if band == current[2] or now - current[1] < MIN_PLAY_SECONDS:
-                return
-            self._stop(key)
-        if band is None:
-            return
-        audio = clientApi.GetEngineCompFactory().CreateCustomAudio(levelId)
-        if band == SoundRange.POSITIONAL:
-            musicId = audio.PlayCustomMusic(self.sound, center, 1.0, 1.0, True, None)
-        else:
-            musicId = audio.PlayCustomMusic(self.sound, (0.0, 0.0, 0.0), SoundRange.volumeOf(band), 1.0, True, listener[0])
-        if SoundRange.started(musicId):
-            self.playing[key] = (musicId, now, band)
-
-    def flush(self, now):
-        audio = None
-        for musicId, started in list(self.stopping.items()):
-            if now - started >= MIN_PLAY_SECONDS:
-                audio = audio or clientApi.GetEngineCompFactory().CreateCustomAudio(levelId)
-                audio.StopCustomMusicById(musicId, 0.0)
-                del self.stopping[musicId]
-
-
 def controllerGoggles(ctx):
     entity = ctx.get("entity")
     comp = entity.getComponent(CONTROLLER_COMPONENT) if ctx.get("wearingGoggles") and entity is not None else None
-    if comp is None or not comp.display:
+    if comp is None:
         return None
     items, fluids, capacity = ReactorDisplay.decode(comp.display)
     heat = int(comp.heat or 0)
@@ -119,34 +73,29 @@ def _fillRow(bars, percent):
             "color": "blue" if _rowSegments[0] else "aqua"}
 
 
-_sounds = _LoopingSounds("createnuclear.reactor_running", RUNNING_REACH)
-_alarmSounds = _LoopingSounds("createnuclear.reactor_alarm", ALARM_REACH)
+_running = LoopingSounds("createnuclear.reactor_running", SoundRange.RUNNING_REACH)
 
 
-def _listener():
-    return LocalComps.localPlayer(), LocalComps.playerComp("Pos").GetPos()
-
-
-def _loopSystem(componentName, sounds, flag, priority):
-    @registerSystem("ClientWorld", priority=priority)
+def _registerRunningSound():
+    @registerSystem("ClientWorld", priority=410)
     class CreateNuclearReactorLoopSoundSystem(System):
-        requiredComponents = [componentName]
+        requiredComponents = [CONTROLLER_COMPONENT]
 
         def update(self, dt=0):
             now = time.time()
-            listener = _listener() if self._matchedEntities else None
+            heardBy = listener() if self._matchedEntities else None
             for entity in list(self._matchedEntities):
-                comp = entity.getComponent(componentName)
-                sounds.set(entity.id, entity.blockPos, bool(entity.active and comp is not None and getattr(comp, flag)),
-                           now, listener)
-            sounds.flush(now)
+                comp = entity.getComponent(CONTROLLER_COMPONENT)
+                wanted = comp is not None and comp.active and entity.active and entity.dimensionId == heardBy[2]
+                _running.set(entity.id, entity.blockPos, bool(wanted), now, heardBy)
+            _running.flush(now)
 
         def onEntityRemoved(self, entity):
-            sounds.set(entity.id, None, False, time.time())
+            _running.set(entity.id, None, False, time.time())
             super(CreateNuclearReactorLoopSoundSystem, self).onEntityRemoved(entity)
 
         def onEntitySilentRemoved(self, entity):
-            sounds.set(entity.id, None, False, time.time())
+            _running.set(entity.id, None, False, time.time())
             super(CreateNuclearReactorLoopSoundSystem, self).onEntitySilentRemoved(entity)
 
     return CreateNuclearReactorLoopSoundSystem
@@ -170,6 +119,13 @@ def _registerOutputPose():
     return CreateNuclearReactorOutputPose
 
 
+def _claimsBucket(args):
+    if args.get("blockName") != FLUID_INPUT:
+        return False
+    held = clientApi.GetEngineCompFactory().CreateItem(clientApi.GetLocalPlayerId()).GetCarriedItem() or {}
+    return held.get("count", 0) > 0 and ReactorInputs.isBucket(held.get("newItemName")) and not syncNow()
+
+
 def register(ctx):
     ctx.ext.registerBlock(CONTROLLER, components=CONTROLLER_COMPONENTS, behaviours=CONTROLLER_BEHAVIOURS)
     ctx.ext.registerBlock(FLUID_INPUT, components=FLUID_INPUT_COMPONENTS)
@@ -178,8 +134,8 @@ def register(ctx):
     ctx.ext.registerBlock(ALARM, components=ALARM_COMPONENTS, behaviours=ALARM_BEHAVIOURS)
     if ctx.hasCapability("empty_hand_passthrough"):
         ctx.ext.registerEmptyHandPassthrough(CONTROLLER)
-    _loopSystem(CONTROLLER_COMPONENT, _sounds, "active", 410)
-    _loopSystem(ALARM_COMPONENT, _alarmSounds, "powered", 411)
+    _registerRunningSound()
+    registerBlockUseInterceptor(_claimsBucket)
     listenClientEvent("PlayerTryPutCustomContainerItemClientEvent", _onTryPutRod)
     listenClientEvent("PlayerTryAddCustomContainerItemClientEvent", _onTryAddRod)
     _rowSegments[0] = ctx.hasCapability("goggle_row_segments")

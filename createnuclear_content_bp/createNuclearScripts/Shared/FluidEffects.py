@@ -7,6 +7,9 @@ URANIUM, THORIUM, NITROGEN = "uranium", "thorium", "nitrogen"
 KIND_OF_BLOCK = dict([(name, URANIUM) for name in URANIUM_BLOCKS] + [(name, THORIUM) for name in THORIUM_BLOCKS]
                      + [(name, NITROGEN) for name in NITROGEN_BLOCKS])
 URANIUM_CONTAGION_PERIOD = 20
+AIR_PERIOD = 10
+WATER_POUR_FLUID = "createnuclear:nitrogen"
+WATER_POUR_PERIOD = 5
 
 LAVA_BURN_SECONDS = 15
 LAVA_DAMAGE = 4.0
@@ -16,9 +19,15 @@ FREEZE_DECAY = 2
 TICKS_TO_FREEZE = 140
 FREEZE_DAMAGE = 2.0
 FREEZE_DAMAGE_PERIOD = 10
+FREEZE_HURTS_EXTRA = frozenset(("minecraft:blaze", "minecraft:strider", "minecraft:magma_cube"))
+FREEZE_EXTRA_FACTOR = 5.0
 NITROGEN_SLOWNESS = ("slowness", 2, 1)
 
 LAVA_INTERACTIONS = {"createnuclear:uranium": ("createnuclear:autunite", "createnuclear:autunite")}
+
+
+def freezeDamage(entityName):
+    return FREEZE_DAMAGE * (FREEZE_EXTRA_FACTOR if entityName in FREEZE_HURTS_EXTRA else 1.0)
 
 
 class OncePerTick(object):

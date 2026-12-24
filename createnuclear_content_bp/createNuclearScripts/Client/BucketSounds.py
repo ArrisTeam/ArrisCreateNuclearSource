@@ -41,6 +41,13 @@ def CreateNuclearBucketSoundSwap(pos, replaced, sound):
         _expect(pos, replaced, sound)
 
 
+@AllowCall
+def CreateNuclearVaporizeSmoke(cell):
+    cell = _position(cell)
+    if cell is not None:
+        compFactory.CreateParticleSystem(None).Create(Fluids.VAPORIZE_PARTICLE, tuple(axis + 0.5 for axis in cell), (0, 0, 0))
+
+
 def _onLocalBucketUse(args):
     playerId = args.get("entityId")
     if playerId != clientApi.GetLocalPlayerId():

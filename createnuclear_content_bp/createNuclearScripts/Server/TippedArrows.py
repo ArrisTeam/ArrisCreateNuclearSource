@@ -2,24 +2,27 @@
 
 from ..CreateSDK.WorldFx import playWorldSound
 from ..QuModLibs.Server import Call, DestroyEntity, levelId, serverApi
-from ..Shared import Potions, TippedArrows
+from ..Shared import Dispensers, Potions, TippedArrows
+from . import DispenseBehaviors
 from .EventListen import listenServerEvent
 
 compFactory = serverApi.GetEngineCompFactory()
 _enum = serverApi.GetMinecraftEnum()
 _POS = _enum.ItemPosType
 _CREATIVE = _enum.GameType.Creative
+_DISPENSER = _enum.ContainerType.DISPENSER
 _PROJECTILE = "projectile"
 PICKUP_RETRY_FRAMES = 30
-DISPENSER_REACH = 1.6
-_DISPENSERS = ("minecraft:dispenser",)
+MUZZLE_REACH = 0.9
+DISPENSER_SLOTS = 9
+STACK_SIZE = 64
+_REMEMBERED = 4096
 _pending = set()
 _shots = {}
 _taken = set()
 _tips = {}
-_dispensed = []
+_spent = []
 _orphans = []
-_clearing = []
 
 
 def register(_ctx):
@@ -38,18 +41,23 @@ def _game():
     return compFactory.CreateGame(levelId)
 
 
-def tips(potion):
+def tips(potion, name=None):
     if potion not in _tips:
         info = compFactory.CreateItem(levelId).GetItemBasicInfo(TippedArrows.itemName(potion), 0) or {}
-        _tips[potion] = "§f%s\n%s" % (info.get("itemName") or "", info.get("customTips") or "")
-    return _tips[potion]
+        _tips[potion] = (info.get("itemName") or "", info.get("customTips") or "")
+    itemName, lines = _tips[potion]
+    return "§f%s\n%s" % ("§o%s§r" % name.replace("%", "%%") if name else itemName, lines)
 
 
-def stack(potion, toVanilla, count):
+def stack(potion, toVanilla, count, name=None):
     if toVanilla:
-        return {"newItemName": TippedArrows.VANILLA_ARROW, "newAuxValue": 0, "count": count,
-                "extraId": TippedArrows.mark(potion), "customTips": tips(potion)}
-    return {"newItemName": TippedArrows.itemName(potion), "newAuxValue": 0, "count": count}
+        item = {"newItemName": TippedArrows.VANILLA_ARROW, "newAuxValue": 0, "count": count,
+                "extraId": TippedArrows.mark(potion), "customTips": tips(potion, name)}
+    else:
+        item = {"newItemName": TippedArrows.itemName(potion), "newAuxValue": 0, "count": count}
+    if name:
+        item["userData"] = TippedArrows.nameTag(name)
+    return item
 
 
 def _schedule(playerId):
@@ -62,27 +70,23 @@ def _holdsLauncher(itemComp):
     return (itemComp.GetPlayerItem(_POS.CARRIED, 0) or {}).get("newItemName") in TippedArrows.LAUNCHERS
 
 
+def _carriedStacks(itemComp):
+    stacks = [(_POS.OFFHAND, 0, itemComp.GetPlayerItem(_POS.OFFHAND, 0, True))]
+    stacks.extend((_POS.INVENTORY, slot, item) for slot, item in enumerate(itemComp.GetPlayerAllItems(_POS.INVENTORY, True) or ()))
+    return [entry for entry in stacks if entry[2]]
+
+
 def _normalize(playerId):
     _pending.discard(playerId)
     itemComp = compFactory.CreateItem(playerId)
     toVanilla = _holdsLauncher(itemComp)
     changes = {}
-    for slot, item in enumerate(itemComp.GetPlayerAllItems(_POS.INVENTORY, True) or ()):
+    for posType, slot, item in _carriedStacks(itemComp):
         swap = TippedArrows.converted(item, toVanilla)
         if swap:
-            changes[(_POS.INVENTORY, slot)] = stack(swap[0], swap[1], int(item.get("count") or 1))
-    offhand = itemComp.GetPlayerItem(_POS.OFFHAND, 0, True)
-    swap = TippedArrows.converted(offhand, toVanilla)
-    if swap:
-        changes[(_POS.OFFHAND, 0)] = stack(swap[0], swap[1], int(offhand.get("count") or 1))
+            changes[(posType, slot)] = stack(swap[0], swap[1], int(item.get("count") or 1), TippedArrows.customName(item))
     if changes:
         itemComp.SetPlayerAllItems(changes)
-
-
-def _isTipped(item):
-    name = (item or {}).get("newItemName")
-    return name in TippedArrows.ARROWS or (name == TippedArrows.VANILLA_ARROW and
-                                           TippedArrows.markedPotion((item or {}).get("extraId")) is not None)
 
 
 def _onTippedCarried(args):
@@ -94,7 +98,7 @@ def _onTippedOffhand(args):
 
 
 def _onTippedInventory(args):
-    if _isTipped(args.get("newItemDict")):
+    if TippedArrows.potionOf(args.get("newItemDict")):
         _schedule(args.get("playerId"))
 
 
@@ -102,21 +106,35 @@ def _onTippedPlayerJoined(args):
     _schedule(args.get("id"))
 
 
+def _recordOf(arrowId):
+    return compFactory.CreateExtraData(arrowId).GetExtraData(TippedArrows.ARROW_KEY) or None
+
+
+def _remember(arrowId, potion):
+    if len(_shots) >= _REMEMBERED:
+        _shots.clear()
+    _shots[arrowId] = potion
+
+
 def _potionOf(arrowId):
     if not arrowId:
         return None
     potion = _shots.get(arrowId)
     if potion is None:
-        potion = compFactory.CreateExtraData(arrowId).GetExtraData(TippedArrows.ARROW_KEY) or None
+        potion = _recordOf(arrowId)
         if potion not in Potions.POTIONS:
             return None
-        _shots[arrowId] = potion
+        _remember(arrowId, potion)
     return potion
 
 
 def _markArrow(arrowId, potion):
-    _shots[arrowId] = potion
+    _remember(arrowId, potion)
     compFactory.CreateExtraData(arrowId).SetExtraData(TippedArrows.ARROW_KEY, potion)
+    _announce(arrowId, potion)
+
+
+def _announce(arrowId, potion):
     dimensionId = compFactory.CreateDimension(arrowId).GetEntityDimensionId()
     effect = Potions.POTIONS[potion][0].split(":", 1)[1]
     for playerId in serverApi.GetPlayerList() or ():
@@ -124,59 +142,80 @@ def _markArrow(arrowId, potion):
             Call(playerId, TippedArrows.TRAIL_RPC, arrowId, effect)
 
 
-def _bowAmmo(itemComp):
-    found = TippedArrows.firstAmmo(itemComp.GetPlayerItem(_POS.OFFHAND, 0, True),
-                                   itemComp.GetPlayerAllItems(_POS.INVENTORY, True) or [])
-    if found is None:
-        return None
-    where, slot, item = found
-    return (_POS.OFFHAND if where == "offhand" else _POS.INVENTORY, slot, item)
-
-
 def _onArrowAdded(args):
     if args.get("engineTypeStr") != TippedArrows.VANILLA_ARROW:
         return
     arrowId = args.get("id")
+    if _recordOf(arrowId) is not None:
+        potion = _potionOf(arrowId)
+        if potion:
+            _announce(arrowId, potion)
+        return
+    pos = _spawnPos(args)
     source = compFactory.CreateBulletAttributes(arrowId).GetSourceEntityId()
     if source and source in (serverApi.GetPlayerList() or ()):
-        _playerShot(arrowId, source)
-    else:
-        pos = compFactory.CreatePos(arrowId).GetFootPos()
-        if pos:
-            _orphans.append((arrowId, compFactory.CreateDimension(arrowId).GetEntityDimensionId(), pos))
-            _matchDispensed()
+        if _beforeEyes(source, pos):
+            _playerShot(arrowId, source)
+    elif pos:
+        if not _orphans:
+            _game().AddTimer(0.0, _forgetOrphans)
+        _orphans.append((arrowId, compFactory.CreateDimension(arrowId).GetEntityDimensionId(), pos))
+
+
+def _forgetOrphans():
+    del _orphans[:]
+
+
+def _spawnPos(args):
+    pos = (args.get("posX"), args.get("posY"), args.get("posZ"))
+    return compFactory.CreatePos(args.get("id")).GetFootPos() if None in pos else pos
+
+
+def _beforeEyes(playerId, pos):
+    foot = compFactory.CreatePos(playerId).GetFootPos()
+    if not foot or not pos:
+        return True
+    return Dispensers.distanceSq(pos, (foot[0], foot[1] + TippedArrows.EYE_HEIGHT, foot[2])) <= TippedArrows.SHOT_REACH ** 2
+
+
+def _bowAmmo(itemComp):
+    offhand = itemComp.GetPlayerItem(_POS.OFFHAND, 0, True)
+    inventory = itemComp.GetPlayerAllItems(_POS.INVENTORY, True) or []
+    ammo = TippedArrows.firstAmmo(offhand, inventory)
+    potion = TippedArrows.potionOf(ammo[2]) if ammo else None
+    return potion, TippedArrows.countOf(potion, [offhand] + list(inventory)) if potion else 0
 
 
 def _playerShot(arrowId, playerId):
     itemComp = compFactory.CreateItem(playerId)
     launcher = itemComp.GetPlayerItem(_POS.CARRIED, 0, True) or {}
     name = launcher.get("newItemName")
+    potion, held = None, 0
     if name == "minecraft:crossbow":
         potion = TippedArrows.chargedPotion(launcher)
-        if potion:
-            _markArrow(arrowId, potion)
-        return
-    if name != "minecraft:bow":
-        return
-    ammo = _bowAmmo(itemComp)
-    potion = TippedArrows.markedPotion((ammo[2] or {}).get("extraId")) if ammo else None
+    elif name == "minecraft:bow":
+        potion, held = _bowAmmo(itemComp)
     if potion is None:
+        compFactory.CreateExtraData(arrowId).SetExtraData(TippedArrows.ARROW_KEY, TippedArrows.PLAIN)
         return
     _markArrow(arrowId, potion)
-    if _game().GetPlayerGameType(playerId) != _CREATIVE:
-        _game().AddTimer(0.0, _consumeIfKept, playerId, ammo[0], ammo[1], int(ammo[2].get("count") or 1))
+    if name == "minecraft:bow" and _game().GetPlayerGameType(playerId) != _CREATIVE:
+        entry = [playerId, potion, held]
+        _spent.append(entry)
+        _game().AddTimer(0.0, _consumeIfKept, entry)
 
 
-def _consumeIfKept(playerId, posType, slot, countBefore):
+def _consumeIfKept(entry):
+    _spent.remove(entry)
+    playerId, potion, before = entry
     itemComp = compFactory.CreateItem(playerId)
-    item = itemComp.GetPlayerItem(posType, slot, True) or {}
-    if TippedArrows.markedPotion(item.get("extraId")) is None or int(item.get("count") or 0) != countBefore:
+    stacks = [found for found in _carriedStacks(itemComp) if TippedArrows.potionOf(found[2]) == potion]
+    if not stacks or TippedArrows.countOf(potion, [found[2] for found in stacks]) != before:
         return
-    if countBefore > 1:
-        item["count"] = countBefore - 1
-        itemComp.SetPlayerAllItems({(posType, slot): item})
-    else:
-        itemComp.SetPlayerAllItems({(posType, slot): {"newItemName": "minecraft:air", "newAuxValue": 0, "count": 0}})
+    posType, slot, item = stacks[0]
+    count = int(item.get("count") or 1) - 1
+    itemComp.SetPlayerAllItems({(posType, slot): dict(item, count=count) if count > 0 else
+                                {"newItemName": "minecraft:air", "newAuxValue": 0, "count": 0}})
 
 
 def _onArrowHurt(args):
@@ -203,6 +242,9 @@ def _onArrowPickup(args):
     args["cancel"] = True
     itemComp = compFactory.CreateItem(playerId)
     if itemComp.SpawnItemToPlayerInv(stack(potion, _holdsLauncher(itemComp), 1), playerId):
+        for entry in _spent:
+            if entry[0] == playerId and entry[1] == potion:
+                entry[2] += 1
         _shots.pop(arrowId, None)
         _taken.add(arrowId)
         DestroyEntity(arrowId)
@@ -219,50 +261,52 @@ def _onArrowRemoved(args):
 
 
 def _onTippedContainer(args):
-    pos = args.get("pos")
-    dimensionId = args.get("dimensionId")
-    if pos is None or dimensionId is None:
+    pos, dimensionId = args.get("pos"), args.get("dimensionId")
+    if args.get("containerType") != _DISPENSER or pos is None or dimensionId is None:
         return
-    pos = tuple(pos)
-    blockName = (compFactory.CreateBlockInfo(levelId).GetBlockNew(pos, dimensionId) or {}).get("name")
-    if blockName not in _DISPENSERS:
-        return
-    old, new = args.get("oldItemDict") or {}, args.get("newItemDict") or {}
-    name = new.get("newItemName")
-    if name in TippedArrows.ARROWS:
+    pos, old, new = tuple(pos), args.get("oldItemDict") or {}, args.get("newItemDict") or {}
+    if new.get("newItemName") in TippedArrows.ARROWS:
         _game().AddTimer(0.0, _convertSlot, args.get("slot"), pos, dimensionId)
-        return
-    potion = TippedArrows.markedPotion(old.get("extraId"))
-    if potion and int(new.get("count") or 0) < int(old.get("count") or 0):
-        center = (pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5)
-        _dispensed.append((dimensionId, center, potion))
-        _matchDispensed()
+    elif _orphans and TippedArrows.lostOne(old, new):
+        _claimShot(dimensionId, pos, TippedArrows.potionOf(old))
 
 
 def _convertSlot(slot, pos, dimensionId):
     itemComp = compFactory.CreateItem(levelId)
     item = itemComp.GetContainerItem(pos, slot, dimensionId, True) or {}
     potion = TippedArrows.ARROWS.get(item.get("newItemName"))
-    if potion is not None:
-        itemComp.SpawnItemToContainer(stack(potion, True, int(item.get("count") or 1)), slot, pos, dimensionId)
+    if potion is None:
+        return
+    arrows = stack(potion, True, int(item.get("count") or 1), TippedArrows.customName(item))
+    if arrows["count"] == 1 and _merge(itemComp, arrows, slot, pos, dimensionId):
+        return
+    itemComp.SpawnItemToContainer(arrows, slot, pos, dimensionId)
 
 
-def _matchDispensed():
-    for entry in list(_dispensed):
-        dimensionId, center, potion = entry
-        for orphan in _orphans:
-            arrowId, arrowDimension, pos = orphan
-            if arrowDimension == dimensionId and sum((a - b) ** 2 for a, b in zip(pos, center)) <= DISPENSER_REACH ** 2:
-                _orphans.remove(orphan)
-                _dispensed.remove(entry)
+def _merge(itemComp, arrows, slot, pos, dimensionId):
+    for other in range(DISPENSER_SLOTS):
+        held = (itemComp.GetContainerItem(pos, other, dimensionId, True) or {}) if other != slot else {}
+        count = int(held.get("count") or 0)
+        if TippedArrows.potionOf(held) is None or held.get("extraId") != arrows["extraId"] or count >= STACK_SIZE \
+                or TippedArrows.customName(held) != TippedArrows.customName(arrows):
+            continue
+        itemComp.SpawnItemToContainer({}, slot, pos, dimensionId)
+        if itemComp.GetContainerItem(pos, slot, dimensionId):
+            return False
+        itemComp.SpawnItemToContainer(dict(arrows, count=count + 1), other, pos, dimensionId)
+        return int((itemComp.GetContainerItem(pos, other, dimensionId) or {}).get("count") or 0) > count
+    return False
+
+
+def _claimShot(dimensionId, pos, potion):
+    facing = DispenseBehaviors.facingOf(pos, dimensionId)
+    if facing not in Dispensers.FACING:
+        return
+    launch = Dispensers.launchPosition(pos, facing)
+    for orphan in reversed(_orphans):
+        arrowId, arrowDimension, arrowPos = orphan
+        if arrowDimension == dimensionId and Dispensers.distanceSq(arrowPos, launch) <= MUZZLE_REACH ** 2:
+            _orphans.remove(orphan)
+            if potion:
                 _markArrow(arrowId, potion)
-                break
-    if (_dispensed or _orphans) and not _clearing:
-        _clearing.append(True)
-        _game().AddTimer(0.0, _clearDispensed)
-
-
-def _clearDispensed():
-    del _dispensed[:]
-    del _orphans[:]
-    del _clearing[:]
+            return

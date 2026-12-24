@@ -12,3 +12,7 @@ def cooledDown(playerId):
         return False
     _lastUse[playerId] = now
     return True
+
+
+def forget(playerId):
+    _lastUse.pop(playerId, None)

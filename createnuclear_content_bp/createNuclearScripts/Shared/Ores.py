@@ -35,10 +35,3 @@ def uniformExtra(oreName, dropped, level, randint):
     if entry is None or entry[3] != UNIFORM or droppedCount(entry[0], dropped) <= 0:
         return 0
     return uniformBonus(level, entry[4], randint)
-
-
-def experienceFor(oreName, dropped, randint):
-    span = EXPERIENCE.get(oreName)
-    if span is None or droppedCount(ORES[oreName][0], dropped) <= 0:
-        return 0
-    return randint(span[0], span[1])

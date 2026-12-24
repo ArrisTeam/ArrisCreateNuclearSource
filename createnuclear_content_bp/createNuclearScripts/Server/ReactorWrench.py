@@ -65,9 +65,9 @@ def castRodInput(playerId, pos, dimensionId, facing):
     compFactory.CreateBlockState(levelId).SetBlockStates(pos, states, dimensionId)
     compFactory.CreateCommand(levelId).SetCommand(
         '/tellraw @s {"rawtext":[{"translate":"%s"}]}' % CAST_MESSAGE, playerId)
-    from .Reactor import findControllers
+    from .Reactor import partPlaced
 
-    compFactory.CreateGame(levelId).AddTimer(0.05, findControllers, pos, dimensionId, True)
+    partPlaced(pos, dimensionId)
     return True
 
 

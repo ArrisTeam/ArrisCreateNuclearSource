@@ -1,37 +1,19 @@
 # -*- coding: utf-8 -*-
 
-from ..CreateSDK.PlacementHelpers import IPlacementHelper, PlacementOffset, getRegistry, isReplaceableName
+from ..CreateSDK.DeployerRules import registerRule
 from ..CreateSDK.Placements import CreativeMotorPlacement, _preferredFacing
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Reactor, ReactorHeat, ReactorInputs
 from ..Shared.ReactorComponents import (OUTPUT_BEHAVIOURS, OUTPUT_COMPONENT, OUTPUT_COMPONENTS, OUTPUT_STRESS_PER_RPM,
                                         decodePositions)
+from . import Reactor as ServerReactor
 
 compFactory = serverApi.GetEngineCompFactory()
-NEGATIVE_FACINGS = ("down", "north", "west")
-SHAFT = "create:shaft"
-_targets = {}
-_entities = {}
+NEGATIVE_FACINGS = (0, 2, 4)
+_outputs = {}
+_halted = set()
+_unseen = {}
 _ext = [None]
-
-
-class CreateNuclearOutputShaftHelper(IPlacementHelper):
-
-    def getItemPredicate(self):
-        return [SHAFT]
-
-    def getStatePredicate(self):
-        return [Reactor.OUTPUT]
-
-    def getOffset(self, playerId, pos, blockName, blockAuxValue, face, clickPos, itemDict, dimensionId):
-        states = compFactory.CreateBlockState(levelId).GetBlockStates(tuple(pos), dimensionId) or {}
-        target = Reactor.outputShaftTarget(tuple(pos), states.get("minecraft:facing_direction"))
-        if target is None:
-            return PlacementOffset.fail()
-        block = compFactory.CreateBlockInfo(levelId).GetBlockNew(target[0], dimensionId) or {}
-        if block and not isReplaceableName(block.get("name", "")):
-            return PlacementOffset.fail()
-        return PlacementOffset.success(target[0], SHAFT, axis=target[1])
 
 
 class CreateNuclearReactorOutputPlacement(CreativeMotorPlacement):
@@ -46,42 +28,33 @@ class CreateNuclearReactorOutputPlacement(CreativeMotorPlacement):
             args["auxData"] = aux
 
 
-def _jeFacingPositive(pos, dimensionId):
-    states = compFactory.CreateBlockState(levelId).GetBlockStates(tuple(pos), dimensionId) or {}
-    return states.get("minecraft:facing_direction") in NEGATIVE_FACINGS
+class _Output(object):
 
+    def __init__(self, entity, speed):
+        self.entity, self.speed = entity, speed
+        self.record, self.facing, self.producer = [entity.getComponent(name) for name in (
+            OUTPUT_COMPONENT, "SixFacingComponent", "StressProducerComponent")]
 
-def _provider(dimensionId, pos):
-    key = (dimensionId, tuple(pos))
+    def generated(self):
+        return float(-self.speed if self.speed and self.facing.facing in NEGATIVE_FACINGS else self.speed)
 
-    def speed():
-        target = _targets.get(key, 0)
-        if not target:
-            return 0.0
-        return float(target if _jeFacingPositive(pos, dimensionId) else -target)
-
-    return speed
-
-
-def _showSpeed(entity, key):
-    producer = entity.getComponent("StressProducerComponent") if entity is not None else None
-    if producer is not None:
-        speed = _provider(key[0], key[1])()
-        if producer.generatedSpeed != speed:
-            producer.generatedSpeed = speed
+    def give(self, speed):
+        changed, self.speed = self.speed != speed, speed
+        if self.record.speed != speed:
+            self.record.speed = speed
+        generated = self.generated()
+        if self.producer.generatedSpeed != generated:
+            self.producer.generatedSpeed = generated
+        return changed
 
 
 def setSpeed(dimensionId, pos, speed):
     key = (dimensionId, tuple(pos))
-    if key not in _targets or _targets[key] == speed:
-        return
-    _targets[key] = speed
-    entity = _entities.get(key)
-    comp = entity.getComponent(OUTPUT_COMPONENT) if entity is not None else None
-    if comp is not None:
-        comp.speed = speed
-    _showSpeed(entity, key)
-    _ext[0].kinetics.requestGeneratorUpdate(tuple(pos), dimensionId)
+    output = _outputs.get(key)
+    if output is None:
+        (_halted.discard if speed else _halted.add)(key)
+    elif output.give(speed):
+        _ext[0].kinetics.requestGeneratorUpdate(key[1], dimensionId)
 
 
 def apply(outputsText, dimensionId, heat):
@@ -95,11 +68,38 @@ def stop(outputsText, dimensionId):
         setSpeed(dimensionId, pos, 0)
 
 
+def _stopUnclaimed():
+    for key, wait in list(_unseen.items()):
+        if wait > 0:
+            _unseen[key] = wait - 1
+            continue
+        dimensionId, pos = key
+        claimed = _outputs[key].speed != 0 and ServerReactor.outputClaimed(pos, dimensionId)
+        if claimed is None:
+            _unseen[key] = ServerReactor.POLL_TICKS
+            continue
+        del _unseen[key]
+        if not claimed:
+            setSpeed(dimensionId, pos, 0)
+
+
+def _remember(entity):
+    key = dimensionId, pos = entity.dimensionId, tuple(entity.blockPos)
+    speed = 0 if key in _halted else int(entity.getComponent(OUTPUT_COMPONENT).speed or 0)
+    _halted.discard(key)
+    output = _outputs[key] = _Output(entity, speed)
+    _ext[0].kinetics.setSpeedProvider(pos, dimensionId, output.generated)
+    _ext[0].kinetics.setStressCapacity(pos, dimensionId, OUTPUT_STRESS_PER_RPM)
+    output.give(speed)
+    _unseen[key] = ServerReactor.SETTLE_TICKS + sum(pos) % ServerReactor.POLL_TICKS
+
+
 def _forget(entity):
     key = (entity.dimensionId, tuple(entity.blockPos))
-    _targets.pop(key, None)
-    if _entities.get(key) is entity:
-        del _entities[key]
+    output = _outputs.get(key)
+    if output is not None and output.entity is entity:
+        del _outputs[key]
+        _unseen.pop(key, None)
 
 
 def register(ctx):
@@ -107,21 +107,20 @@ def register(ctx):
 
     ext = _ext[0] = ctx.ext
     ext.registerBlock(Reactor.OUTPUT, components=OUTPUT_COMPONENTS, behaviours=OUTPUT_BEHAVIOURS)
-    getRegistry().register(CreateNuclearOutputShaftHelper())
+    if registerRule:
+        registerRule(Reactor.OUTPUT)
 
-    @registerSystem("ServerWorld", priority=403)
+    @registerSystem("ServerWorld", priority=10)
     class CreateNuclearReactorOutputSystem(System):
-        requiredComponents = [OUTPUT_COMPONENT]
+
+        requiredComponents = [OUTPUT_COMPONENT, "SixFacingComponent", "StressProducerComponent"]
 
         def onEntityAdded(self, entity):
             super(CreateNuclearReactorOutputSystem, self).onEntityAdded(entity)
-            pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
-            comp = entity.getComponent(OUTPUT_COMPONENT)
-            _entities[(dimensionId, pos)] = entity
-            _targets[(dimensionId, pos)] = int(comp.speed or 0) if comp is not None else 0
-            ext.kinetics.setSpeedProvider(pos, dimensionId, _provider(dimensionId, pos))
-            ext.kinetics.setStressCapacity(pos, dimensionId, OUTPUT_STRESS_PER_RPM)
-            _showSpeed(entity, (dimensionId, pos))
+            _remember(entity)
+
+        def update(self, dt=0):
+            _stopUnclaimed()
 
         def onEntityRemoved(self, entity):
             _forget(entity)

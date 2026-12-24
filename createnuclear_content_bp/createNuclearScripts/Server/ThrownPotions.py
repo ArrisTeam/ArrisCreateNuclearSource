@@ -7,9 +7,9 @@ from ..QuModLibs.Server import System as GameSystem, levelId, serverApi
 from ..Shared import Dispensers, Potions
 from . import DispenseBehaviors
 from .EventListen import listenServerEvent
+from .Living import takesPotions
 
 compFactory = serverApi.GetEngineCompFactory()
-_MOB = serverApi.GetMinecraftEnum().EntityType.Mob
 CLOUD_PARTICLE_PERIOD = 10
 CLOUD_REACH_BELOW = 3.0
 DIMENSION_NAMES = {0: "overworld", 1: "nether", 2: "the_end"}
@@ -22,7 +22,7 @@ _random = random.Random()
 def register(_ctx):
     listenServerEvent("ProjectileDoHitEffectEvent", _onPotionHit)
     listenServerEvent("OnSimTickServerEvent", _onCloudTick)
-    DispenseBehaviors.register(Potions.THROWN_ITEMS, _dispenseThrown)
+    DispenseBehaviors.register(Potions.THROWN_ITEMS, _dispenseThrown, swallows=True)
 
 
 def _effectShort(name):
@@ -52,7 +52,7 @@ def _dispenseThrown(pos, dimensionId, _slot, item, facing, dropped):
 
 def _mobsIn(low, high, dimensionId):
     for entityId in compFactory.CreateGame(levelId).GetEntitiesInSquareArea(None, low, high, dimensionId) or ():
-        if (compFactory.CreateEngineType(entityId).GetEngineType() or 0) & _MOB:
+        if takesPotions(entityId):
             yield entityId
 
 

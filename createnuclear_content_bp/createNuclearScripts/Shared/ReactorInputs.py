@@ -22,6 +22,7 @@ BUCKETS = {
     "createnuclear:thorium_bucket": "createnuclear:thorium",
 }
 FILLED_BUCKETS = dict((fluid, bucket) for bucket, fluid in BUCKETS.items())
+BUCKET_UNIT = "桶"
 BUCKET_SOUNDS = dict(Fluids.BUCKET_SOUNDS, **{"minecraft:water": ("bucket.empty_water", "bucket.fill_water")})
 BUCKET_SOUND_VOLUME = 0.5
 TANK_PITCH_CAPACITY = 8000 * 16
@@ -38,6 +39,10 @@ OPPOSITE6 = {"down": "up", "up": "down", "north": "south", "south": "north", "we
 def outwardFacing(stateFacing):
     face = OPPOSITE6.get(stateFacing)
     return FACING_INTS[face] if face else None
+
+
+def isBucket(name):
+    return name in BUCKETS or name == EMPTY_BUCKET
 
 
 def isRod(name):

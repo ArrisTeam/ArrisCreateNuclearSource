@@ -10,9 +10,12 @@ STEPS = [
     ("armor_skin_layers", "Client.ArmorSkin:register", None),
     ("enriching", "Client.Enriching:register", None),
     ("reactor", "Client.Reactor:register", None),
+    ("reactor_alarm_sounds", "Client.ReactorAlarmSounds:register", None),
+    ("reactor_output_assist", "Shared.Reactor:registerOutputAssist", None),
     ("reactor_frames", "Client.ReactorFrames:register", "fluid_column_style"),
     ("connected_textures", "Shared.CasingRegistration:register", None),
     ("reactor_blueprint", "Client.ReactorBlueprint:register", None),
+    ("reactor_controller_use", "Client.ReactorBlueprint:registerConsumedUse", "use_consuming_blocks"),
     ("nuclear_explosion", "Client.NuclearExplosion:register", None),
     ("settings_page", "Client.SettingsPage:register", None),
     ("irradiated_land", "Client.IrradiatedLand:register", None),
@@ -20,4 +23,5 @@ STEPS = [
     ("hud_overlays", "Client.HudOverlays:register", None),
     ("ponder", "Client.Ponder:register", None),
     ("copycat_materials", "Shared.CopycatMaterials:register", None),
+    ("pick_boxes", "Shared.PickedBoxes:registerClient", "pick_boxes"),
 ]

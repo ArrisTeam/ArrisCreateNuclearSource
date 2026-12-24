@@ -4,7 +4,7 @@ import math
 
 from ..CreateSDK.Ecs import System, registerSystem
 from ..QuModLibs.Server import levelId, serverApi
-from ..Shared import ReactorBlueprint, ReactorDisplay, ReactorHeat, ReactorInputs, Settings
+from ..Shared import Reactor, ReactorBlueprint, ReactorDisplay, ReactorHeat, ReactorInputs, Settings
 from ..Shared.ReactorComponents import CONTROLLER_COMPONENT, FLUID_INPUT_COMPONENT, decodePositions
 from . import Reactor as ServerReactor
 from . import IrradiatedLand, NuclearExplosion, ReactorAlarms, ReactorFrames, ReactorNotify, ReactorOutputs, WorldSettings
@@ -15,6 +15,7 @@ NOTICE_KEY = "createnuclear.notification.reactor."
 SECONDS_KEY = "createnuclear.generic.unit.seconds"
 CYCLE_SAVE_PERIOD = 20
 ROD_READ_PERIOD = 4
+IDLE_ROD_READ_PERIOD = 20
 DISPLAY_PERIOD = 4
 _states = {}
 _tick = [0]
@@ -49,7 +50,8 @@ def _componentAt(entity, name):
 
 def _rodCounts(comp, dimensionId, state, gameTick):
     cached = state.rods if state is not None else None
-    if cached is not None and cached[0] == comp.rodInputs and gameTick - cached[1] < ROD_READ_PERIOD:
+    key, period = (comp.rodInputs, bool(comp.pattern)), ROD_READ_PERIOD if comp.pattern else IDLE_ROD_READ_PERIOD
+    if cached is not None and cached[0] == key and gameTick - cached[1] < period:
         return dict(cached[2])
     available = {}
     for pos in decodePositions(comp.rodInputs):
@@ -57,7 +59,7 @@ def _rodCounts(comp, dimensionId, state, gameTick):
         if ReactorInputs.isRod(rod):
             available[rod] = available.get(rod, 0) + count
     if state is not None:
-        state.rods = (comp.rodInputs, gameTick, dict(available))
+        state.rods = (key, gameTick, dict(available))
     return available
 
 
@@ -66,19 +68,26 @@ def readInputs(comp, dimensionId, state=None, gameTick=0):
     fluidPositions = decodePositions(comp.fluidInputs)
     tanks = [tank for tank in (_componentAt(fluidInputAt(dimensionId, pos), FLUID_INPUT_COMPONENT)
                                for pos in fluidPositions) if tank is not None]
-    fluid = next((tank.fluid for tank in tanks if tank.fluid and tank.amount > 0), None)
+    fluid = ReactorHeat.coolantOf([tank.fluid for tank in tanks if tank.fluid and tank.amount > 0])
     amount = sum(int(tank.amount) for tank in tanks if tank.fluid == fluid) if fluid else 0
     return available, fluid, amount, tanks, len(fluidPositions)
 
 
+def _inputsAway(comp, dimensionId):
+    for pos in decodePositions(comp.fluidInputs):
+        if fluidInputAt(dimensionId, pos) is None and (
+                (compFactory.CreateBlockInfo(levelId).GetBlockNew(pos, dimensionId) or {}).get("name") == Reactor.FLUID_INPUT
+                or not ServerReactor.chunkLoaded(pos, dimensionId)):
+            return True
+    return False
+
+
 def _writeDisplay(comp, available, tanks):
-    display = ""
-    if comp.pattern:
-        fluids = {}
-        for tank in tanks:
-            if tank.fluid and tank.amount > 0:
-                fluids[tank.fluid] = fluids.get(tank.fluid, 0) + int(tank.amount)
-        display = ReactorDisplay.encode(available, fluids, sum(int(tank.capacity) for tank in tanks))
+    fluids = {}
+    for tank in tanks:
+        if tank.fluid and tank.amount > 0:
+            fluids[tank.fluid] = fluids.get(tank.fluid, 0) + int(tank.amount)
+    display = ReactorDisplay.encode(available, fluids, sum(int(tank.capacity) for tank in tanks))
     if comp.display != display:
         comp.display = display
 
@@ -129,7 +138,7 @@ def _explode(comp, pos, dimensionId):
     if pattern:
         from .Drops import dropItemStack
 
-        dropItemStack(ReactorBlueprint.blueprintItem(pattern), dimensionId, pos)
+        dropItemStack(ReactorBlueprint.blueprintItem(pattern, comp.blueprintData), dimensionId, pos)
     NuclearExplosion.detonate(pos, dimensionId, size)
     compFactory.CreateBlockInfo(levelId).SetBlockNew(pos, {"name": "minecraft:air", "aux": 0}, 0, dimensionId)
     if WorldSettings.enabled(Settings.NUKE_IRRADIATES_LAND):
@@ -177,12 +186,12 @@ def tickController(entity, gameTick):
         return
     state = _states.get(entity.id)
     if state is None:
-        if not comp.assembled and not comp.heat and not comp.active and not comp.alarms and not comp.fluidInputs:
+        if not (comp.assembled or comp.heat or comp.active or comp.alarms or comp.fluidInputs or comp.outputs):
             return
         state = _states[entity.id] = _RunState(comp)
-    if state.exploding:
-        return
     pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+    if state.exploding or (comp.assembled and not comp.registeredAt) or _inputsAway(comp, dimensionId):
+        return
     heat = int(comp.heat or 0) if comp.pattern else 0
     danger = ReactorHeat.isDanger(heat, comp.size)
     ReactorAlarms.update(comp.alarms, dimensionId, danger, comp)

@@ -2,15 +2,17 @@
 
 import time
 
+from ..CreateSDK.CraftingRemainders import CRAFTING_REMAINDERS
 from ..CreateSDK.Log import diagnostic
+from ..CreateSDK.Wrench import mayBuild
 from ..QuModLibs.Server import Call, serverApi
 from ..Shared import Dispensers
 from ..Shared import Fluids
 from ..Shared.Fluids import (BUCKET_AMOUNT, BUCKET_SOUNDS, BUCKET_SOURCES, BUCKET_TAKING_BLOCKS, EMPTY_BUCKET, FLUIDS,
                              VAPORIZING_FLUIDS, vaporizes)
+from . import UseCooldown
 from .EventListen import listenServerEvent
 from .FluidDispense import vaporize
-from .UseCooldown import cooledDown
 
 compFactory = serverApi.GetEngineCompFactory()
 _enum = serverApi.GetMinecraftEnum()
@@ -39,11 +41,23 @@ def register(ctx):
         if ctx.hasCapability("fluid_bucket_sounds"):
             _report("bucket sounds", fluid, fluids.registerBucketSounds(fluid, *BUCKET_SOUNDS[fluid]))
     listenServerEvent("ServerItemUseOnEvent", _onBucketUse)
+    listenServerEvent("DelServerPlayerEvent", _onPlayerLeft)
+    for _fluid, _flowing, bucket, _texture in FLUIDS:
+        CRAFTING_REMAINDERS[bucket] = EMPTY_BUCKET
+
+
+def _onPlayerLeft(args):
+    playerId = args.get("id")
+    _lastSwap.pop(playerId, None)
+    UseCooldown.forget(playerId)
 
 
 def _onBucketUse(args):
-    if args.get("blockName") in BUCKET_TAKING_BLOCKS:
-        return
+    if not args.get("ret") and args.get("blockName") not in BUCKET_TAKING_BLOCKS:
+        useBucket(args)
+
+
+def useBucket(args):
     item = (args.get("itemDict") or {}).get("newItemName")
     fluid = BUCKET_SOURCES.get(item)
     dimensionId = args.get("dimensionId", 0)
@@ -52,12 +66,16 @@ def _onBucketUse(args):
         if swap is not None:
             _announceSwap(args["entityId"], dimensionId, swap)
         return
-    args["ret"] = True
     playerId = args["entityId"]
-    if not cooledDown(playerId):
+    if not mayBuild(serverApi, playerId):
+        return
+    args["ret"] = True
+    if not UseCooldown.cooledDown(playerId):
         return
     offset = Dispensers.FACING.get(args.get("face"), (0, 1, 0))
-    vaporize((args["x"] + offset[0], args["y"] + offset[1], args["z"] + offset[2]), dimensionId)
+    cell = (args["x"] + offset[0], args["y"] + offset[1], args["z"] + offset[2])
+    vaporize(cell, dimensionId)
+    Call(playerId, Fluids.VAPORIZE_RPC, cell)
     if compFactory.CreateGame(serverApi.GetLevelId()).GetPlayerGameType(playerId) != _enum.GameType.Creative:
         itemComp = compFactory.CreateItem(playerId)
         itemComp.SetPlayerAllItems({(_enum.ItemPosType.INVENTORY, itemComp.GetSelectSlotId()):

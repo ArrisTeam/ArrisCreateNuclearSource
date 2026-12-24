@@ -22,7 +22,9 @@ class CreateNuclearReactorControllerComponent(Component):
     fluidInputs = Field(default="", persistent=True)
     outputs = Field(default="", persistent=True)
     alarms = Field(default="", persistent=True)
+    registeredAt = Field(default="", persistent=True)
     pattern = Field(default="", persistent=True)
+    blueprintData = Field(default="", persistent=True)
     heat = Field(default=0, persistent=True, synced=True)
     active = Field(default=False, persistent=True, synced=True)
     cycle = Field(default="", persistent=True)
@@ -51,7 +53,7 @@ class CreateNuclearReactorOutputComponent(Component):
 
 @registerComponent
 class CreateNuclearReactorAlarmComponent(Component):
-    powered = Field(default=False, persistent=True, synced=True)
+    powered = Field(default=False, persistent=True)
 
 
 OUTPUT_CONNECT = (
@@ -103,7 +105,7 @@ OUTPUT_COMPONENTS = [
     (SixFacingComponent,),
     (NetworkComponent,),
     (RPMComponent,),
-    (ParticleEffectComponent, 0.5, 0.5),
+    (ParticleEffectComponent, 0.75, 0.65),
     (StressProducerComponent, OUTPUT_STRESS_PER_RPM, 0),
     (ShaftConnectComponent, OUTPUT_CONNECT),
     (CreateNuclearReactorOutputComponent,),

@@ -3,7 +3,7 @@
 import math
 from collections import OrderedDict
 
-from .Radiation import IODINE, RADIATION
+from .Radiation import ATTACK_MODIFIER, IODINE, IODINE_RESISTANCE, RADIATION, SPEED_MODIFIER
 
 NAMESPACE = "createnuclear"
 POTIONS = OrderedDict([
@@ -22,6 +22,10 @@ BREWING = (
     ("potion_of_iodine", "minecraft:redstone", "potion_of_iodine_augment"),
 )
 AWKWARD_BY_KIND = {"splash": "minecraft:splash_potion:4", "lingering": "minecraft:lingering_potion:4"}
+MODIFIERS = {
+    RADIATION: (("movement_speed", SPEED_MODIFIER, True), ("attack_damage", ATTACK_MODIFIER, True)),
+    IODINE: (("irradiated_resistance", IODINE_RESISTANCE, False),),
+}
 USE_TICKS = 32
 ROMAN = ("", " II", " III", " IV", " V")
 
@@ -42,6 +46,15 @@ def duration(ticks):
 def effectLine(effectName, ticks, amplifier):
     return u"%s%s (%s)" % (effectName, ROMAN[amplifier] if amplifier < len(ROMAN) else u" %d" % (amplifier + 1),
                            duration(ticks))
+
+
+def modifierLines(effect, amplifier, texts):
+    lines = [u"", u"§5" + texts["whenDrank"]]
+    for attribute, amount, scaled in MODIFIERS[effect]:
+        value = amount * (amplifier + 1) * (100 if scaled else 1)
+        number = (u"%.2f" % abs(value)).rstrip(u"0").rstrip(u".")
+        lines.append(u"%s%s%s %s" % (u"§9+" if value > 0 else u"§c-", number, u"%%" if scaled else u"", texts[attribute]))
+    return lines
 
 
 SPLASH, LINGERING = "splash", "lingering"

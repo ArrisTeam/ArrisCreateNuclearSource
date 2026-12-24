@@ -29,3 +29,9 @@ def register(_ctx):
         setAccepted(list(ReactorBlueprint.CODES.values()))
     listenClientEvent("ClientBlockUseEvent", _onBlockUse)
     listenClientEvent("ClientItemTryUseEvent", _onItemTryUse)
+
+
+def registerConsumedUse(_ctx):
+    from ..CreateSDK.ClientConsumedUse import register as registerConsumedBlock
+
+    registerConsumedBlock(Reactor.CONTROLLER, intercept=False)

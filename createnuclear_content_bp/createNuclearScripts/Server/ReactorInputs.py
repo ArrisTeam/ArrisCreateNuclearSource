@@ -3,10 +3,13 @@
 import random
 
 from ..CreateSDK.Behaviours import FluidHandlerBehaviour
-from ..CreateSDK.ChunkParking import afterNativeWrite
+from ..CreateSDK.ChunkParking import afterNativeWrite, isParked
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.Log import diagnostic
+from ..CreateSDK.Placements import CreativeMotorPlacement, _lookingDirection
+from ..CreateSDK.ServerInteractions import _registerHandler
 from ..CreateSDK.WorldFx import playWorldSound
+from ..CreateSDK.Wrench import isShifting
 from ..QuModLibs.Server import System as GameSystem, levelId, serverApi
 from ..Shared import Reactor, ReactorInputs
 from ..Shared.ReactorComponents import CONTROLLER_COMPONENT, FLUID_INPUT_COMPONENT, FLUID_INPUT_COMPONENTS
@@ -16,6 +19,7 @@ from .UseCooldown import cooledDown
 compFactory = serverApi.GetEngineCompFactory()
 _enum = serverApi.GetMinecraftEnum()
 _fluidInputs = {}
+_parkedReadings = {}
 _quiet = {}
 _random = random.Random()
 HOPPER = "minecraft:hopper"
@@ -98,15 +102,21 @@ def _controllerComp(comp):
         return None
     from . import Reactor as ServerReactor
 
-    controller = ServerReactor.controllers().get((entity.dimensionId, controllerPos))
-    return controller.getComponent(CONTROLLER_COMPONENT) if controller is not None else None
+    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+    controller = ServerReactor.controllers().get((dimensionId, controllerPos))
+    if controller is not None:
+        found = controller.getComponent(CONTROLLER_COMPONENT)
+        return found if Reactor.inBounds(ServerReactor.structureBox(found, controllerPos), pos) else None
+    parked = Reactor.inScanRange(controllerPos, pos) and isParked(controllerPos, dimensionId) and (
+        compFactory.CreateBlockInfo(levelId).GetBlockNew(controllerPos, dimensionId) or {}).get("name") == Reactor.CONTROLLER
+    return False if parked else None
 
 
 def insertFluid(comp, fluid, amount, simulate=False):
     if comp is None or amount <= 0 or not fluid:
         return 0
     controller = _controllerComp(comp)
-    if controller is not None and controller.fluidLock not in ("", fluid):
+    if controller is False or (controller is not None and controller.fluidLock not in ("", fluid)):
         return 0
     accepted = min(int(amount), ReactorInputs.fluidSpace(comp.fluid, comp.amount, comp.capacity, fluid))
     if accepted > 0 and not simulate:
@@ -130,7 +140,7 @@ def extractFluid(comp, fluid, amount, simulate=False, quiet=False):
         if comp.amount <= 0:
             comp.amount, comp.fluid = 0, ""
             controller = _controllerComp(comp)
-            if controller is not None:
+            if controller:
                 controller.fluidLock = ""
     return given
 
@@ -159,7 +169,7 @@ class CreateNuclearReactorFluidInputBehaviour(FluidHandlerBehaviour):
         return side == _outward(self.entity.blockPos, self.entity.dimensionId)
 
     def _insert(self, fluidName, amount, simulate, aux):
-        return insertFluid(self._comp(), fluidName, amount, simulate)
+        return 0 if aux else insertFluid(self._comp(), fluidName, amount, simulate)
 
     def _extract(self, fluidName, amount, simulate):
         return extractFluid(self._comp(), fluidName, amount, simulate)
@@ -171,8 +181,8 @@ class CreateNuclearReactorFluidInputBehaviour(FluidHandlerBehaviour):
         return [{"fluid": comp.fluid, "amount": int(comp.amount), "aux": 0, "nbt": None}]
 
 
-def _creative(playerId):
-    return compFactory.CreateGame(levelId).GetPlayerGameType(playerId) == _enum.GameType.Creative
+def _gameType(playerId):
+    return compFactory.CreateGame(levelId).GetPlayerGameType(playerId)
 
 
 def _setCarried(playerId, item):
@@ -240,51 +250,138 @@ def _bucketSound(entity, fluid, amountAfter, emptying):
                    ReactorInputs.BUCKET_SOUND_VOLUME, ReactorInputs.bucketPitch(int(amountAfter or 0), _random.random()))
 
 
+def _swapBucket(entity, comp, name):
+    amount = ReactorInputs.BUCKET_AMOUNT
+    fluid = ReactorInputs.BUCKETS.get(name)
+    if fluid is not None:
+        if insertFluid(comp, fluid, amount, simulate=True) < amount:
+            return None
+        insertFluid(comp, fluid, amount)
+        _bucketSound(entity, fluid, comp.amount, True)
+        return {"newItemName": ReactorInputs.EMPTY_BUCKET, "newAuxValue": 0, "count": 1}
+    fluid = comp.fluid
+    if fluid not in ReactorInputs.FILLED_BUCKETS or comp.amount < amount:
+        return None
+    extractFluid(comp, fluid, amount)
+    _bucketSound(entity, fluid, comp.amount, False)
+    return {"newItemName": ReactorInputs.FILLED_BUCKETS[fluid], "newAuxValue": 0, "count": 1}
+
+
+def _exchangeBucket(playerId, pos, dimensionId, held):
+    entity = fluidInputAt(dimensionId, pos)
+    comp = entity.getComponent(FLUID_INPUT_COMPONENT) if entity is not None else None
+    gameType = _gameType(playerId)
+    if comp is None or gameType == _enum.GameType.Spectator or not cooledDown(playerId):
+        return
+    swapped = _swapBucket(entity, comp, held["newItemName"])
+    if swapped is None or gameType == _enum.GameType.Creative:
+        return
+    count = int(held.get("count", 1))
+    if count <= 1:
+        _setCarried(playerId, swapped)
+    else:
+        _setCarriedCount(playerId, count - 1)
+        _give(playerId, swapped, dimensionId)
+
+
+def _takesBucket(ctx):
+    return ctx.blockName == Reactor.FLUID_INPUT and not ctx.sneaking and ReactorInputs.isBucket(ctx.handItemName)
+
+
+def _onBucketSent(ctx):
+    dimensionId = compFactory.CreateDimension(ctx.playerId).GetEntityDimensionId()
+    _exchangeBucket(ctx.playerId, ctx.blockPos, dimensionId, ctx.handItem)
+    return True
+
+
 def _onFluidInputUse(args):
     if args.get("blockName") != Reactor.FLUID_INPUT:
         return
-    playerId, dimensionId = args["entityId"], args.get("dimensionId", 0)
-    entity = fluidInputAt(dimensionId, (args["x"], args["y"], args["z"]))
-    comp = entity.getComponent(FLUID_INPUT_COMPONENT) if entity is not None else None
     held = args.get("itemDict") or {}
-    name = held.get("newItemName")
-    if comp is None or not name:
+    if not ReactorInputs.isBucket(held.get("newItemName")):
         return
-    if name in ReactorInputs.BUCKETS:
-        fluid = ReactorInputs.BUCKETS[name]
-        if insertFluid(comp, fluid, ReactorInputs.BUCKET_AMOUNT, simulate=True) < ReactorInputs.BUCKET_AMOUNT:
-            return
-        args["ret"] = True
-        if not cooledDown(playerId):
-            return
-        insertFluid(comp, fluid, ReactorInputs.BUCKET_AMOUNT)
-        _bucketSound(entity, fluid, comp.amount, True)
-        if not _creative(playerId):
-            _setCarried(playerId, {"newItemName": ReactorInputs.EMPTY_BUCKET, "newAuxValue": 0, "count": 1})
-    elif name == ReactorInputs.EMPTY_BUCKET and comp.fluid in ReactorInputs.FILLED_BUCKETS \
-            and comp.amount >= ReactorInputs.BUCKET_AMOUNT:
-        args["ret"] = True
-        if not cooledDown(playerId):
-            return
-        fluid = comp.fluid
-        filled = {"newItemName": ReactorInputs.FILLED_BUCKETS[fluid], "newAuxValue": 0, "count": 1}
-        extractFluid(comp, fluid, ReactorInputs.BUCKET_AMOUNT)
-        _bucketSound(entity, fluid, comp.amount, False)
-        if _creative(playerId):
-            return
-        count = int(held.get("count", 1))
-        if count <= 1:
-            _setCarried(playerId, filled)
-        else:
-            _setCarriedCount(playerId, count - 1)
-            _give(playerId, filled, dimensionId)
+    if isShifting(args["entityId"]):
+        _pourBeside(args)
+        return
+    args["ret"] = True
+    _exchangeBucket(args["entityId"], (args["x"], args["y"], args["z"]), args.get("dimensionId", 0), held)
+
+
+def _pourBeside(args):
+    if args.get("ret"):
+        return
+    from .Fluids import useBucket
+
+    beside = dict(args, blockName=None)
+    useBucket(beside)
+    args["ret"] = bool(beside.get("ret"))
+
+
+def _onDeployerUse(ctx):
+    name = (ctx.held() or {}).get("newItemName")
+    if not ReactorInputs.isBucket(name):
+        return False
+    entity = fluidInputAt(ctx.dimensionId, ctx.pos)
+    comp = entity.getComponent(FLUID_INPUT_COMPONENT) if entity is not None else None
+    if comp is None:
+        return True
+    swapped = _swapBucket(entity, comp, name)
+    if swapped is not None:
+        ctx.take(1)
+        if not ctx.give(swapped):
+            from .Drops import dropItemStack
+
+            dropItemStack(swapped, ctx.dimensionId, tuple(ctx.pos))
+    return True
+
+
+def _coolantReading(blockPos, dimensionId):
+    entity = fluidInputAt(dimensionId, blockPos)
+    comp = entity.getComponent(FLUID_INPUT_COMPONENT) if entity is not None else None
+    return _readingOf(comp) if comp is not None else _parkedReadings.get((dimensionId, tuple(blockPos)))
+
+
+def _readingOf(comp):
+    return int(comp.amount or 0) // ReactorInputs.BUCKET_AMOUNT, 0, int(comp.capacity or 0) // ReactorInputs.BUCKET_AMOUNT
+
+
+class _InputPlacement(CreativeMotorPlacement):
+
+    def onPlace(self, args):
+        aux = compFactory.CreateBlockState(levelId).GetBlockAuxValueFromStates(
+            self.BLOCK_ID, {"minecraft:facing_direction": _lookingDirection(args)})
+        if aux is not None and aux >= 0:
+            args["auxData"] = aux
+
+
+class CreateNuclearRodInputPlacement(_InputPlacement):
+    BLOCK_ID = Reactor.ROD_INPUT
+
+
+class CreateNuclearFluidInputPlacement(_InputPlacement):
+    BLOCK_ID = Reactor.FLUID_INPUT
+
+
+def _registerMachines(ctx):
+    if ctx.hasCapability("deployer_block_use"):
+        _report("deployer use", ctx.ext.deployers.registerBlockUse(Reactor.FLUID_INPUT, _onDeployerUse))
+    if ctx.hasCapability("threshold_targets"):
+        _report("threshold target", ctx.ext.redstone.registerThresholdTarget(Reactor.FLUID_INPUT, _coolantReading,
+                                                                              unit=ReactorInputs.BUCKET_UNIT))
+
+
+def _report(what, result):
+    if not (result or {}).get("ok"):
+        diagnostic("reactor input %s not registered: %s" % (what, (result or {}).get("error")))
 
 
 def register(ctx):
     _quiet.clear()
+    _parkedReadings.clear()
     ext = ctx.ext
     ext.registerBlock(Reactor.FLUID_INPUT, components=FLUID_INPUT_COMPONENTS,
                       behaviours=[(CreateNuclearReactorFluidInputBehaviour,)])
+    _registerMachines(ctx)
 
     @registerSystem("ServerWorld", priority=402)
     class CreateNuclearReactorFluidInputSystem(System):
@@ -293,6 +390,7 @@ def register(ctx):
         def onEntityAdded(self, entity):
             super(CreateNuclearReactorFluidInputSystem, self).onEntityAdded(entity)
             _fluidInputs[(entity.dimensionId, tuple(entity.blockPos))] = entity
+            _parkedReadings.pop((entity.dimensionId, tuple(entity.blockPos)), None)
 
         def onEntityRemoved(self, entity):
             _quiet.pop(entity.id, None)
@@ -302,6 +400,9 @@ def register(ctx):
         def onEntitySilentRemoved(self, entity):
             if _quiet.pop(entity.id, None) is not None:
                 self._world.persistEntity(entity, onlyDirty=True)
+            comp = entity.getComponent(FLUID_INPUT_COMPONENT)
+            if comp is not None:
+                _parkedReadings[(entity.dimensionId, tuple(entity.blockPos))] = _readingOf(comp)
             _forget(_fluidInputs, entity)
             super(CreateNuclearReactorFluidInputSystem, self).onEntitySilentRemoved(entity)
 
@@ -310,13 +411,13 @@ def register(ctx):
                 _settleQuiet()
 
     if ext.hasCapability("funnel_containers"):
-        result = ext.registerFunnelContainer(Reactor.ROD_INPUT, _funnelHandler(ext.FunnelContainerHandler), "container")
-        if not (result or {}).get("ok"):
-            diagnostic("rod input funnel handler not registered: %s" % (result or {}).get("error"))
+        _report("rod funnel handler", ext.registerFunnelContainer(
+            Reactor.ROD_INPUT, _funnelHandler(ext.FunnelContainerHandler), "container"))
     listenServerEvent("PlayerTryPutCustomContainerItemServerEvent", _onTryPutRod)
     listenServerEvent("PlayerTryAddCustomContainerItemServerEvent", _onTryAddRod)
     listenServerEvent("ItemPushInCustomContainerServerEvent", _onHopperPush)
     listenServerEvent("ItemPullOutCustomContainerServerEvent", _onHopperPull)
+    _registerHandler(0, _takesBucket, _onBucketSent)
     listenServerEvent("ServerItemUseOnEvent", _onFluidInputUse)
 
 

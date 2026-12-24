@@ -3,29 +3,37 @@
 import math
 import random
 import time
+import traceback
 
 from ..CreateSDK.BlockRemoval import CreateBlockInitComponent, ServerWorld, onBlockRemove
+from ..CreateSDK.ChunkParking import afterNativeWrite
+from ..CreateSDK.Explosions import explosionCreator
 from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Server import Call, System as GameSystem, levelId, serverApi
-from ..Shared import NuclearExplosion, Radiation, Settings
-from . import NuclearExplosionRpc, WorldSettings
+from ..Shared import IrradiatedLand, NuclearExplosion, Radiation, Settings
+from . import Living, NuclearExplosionRpc, WorldSettings
+from .Drops import dropItemStack, gameRule
 from .EventListen import listenServerEvent
 
 compFactory = serverApi.GetEngineCompFactory()
 _enum = serverApi.GetMinecraftEnum()
 _blockInfo = compFactory.CreateBlockInfo(levelId)
-_clock = getattr(time, "clock", None) or time.time
+_clock = time.clock if traceback.sys.platform == "win32" and hasattr(time, "clock") else time.time
 SAVE_KEY = "createnuclear:nuclear_explosions"
 BUDGET = 0.015
 SAVE_PERIOD = 100
-AREA_MARGIN = 32
-GIVE_UP_TICKS = 600
+AREA_MARGIN, WIDE_MARGIN = 32, 80
+WIDEN_TICKS = 100
+WAIT_PERIOD = 10
+SINGLE_CHEST_SLOTS = 27
 PLAYER_HIT_TICKS = 10
 UNBREAKABLE_RESISTANCE = 3600000.0
 AIR = "minecraft:air"
 AIR_BLOCK = {"name": AIR, "aux": 0}
 FIRE_BLOCK = {"name": "createnuclear:enriching_fire", "aux": 0}
 TNT = "minecraft:tnt"
+FRAMES = frozenset(("minecraft:frame", "minecraft:glow_frame"))
+SINGLE_ITEM_KEYS = ("RecordItem", "book", "Item")
 TNT_FUSE_TICKS = (10, 29)
 TNT_POWER = 4
 CLOUD_RPC = "CreateNuclearNukeCloud"
@@ -35,10 +43,12 @@ _jobs = []
 _destroyableCache = {}
 _containerCache = {}
 _tick = [0]
+_saved = [None]
 
 
 class _Job(object):
-    def __init__(self, dimensionId, originPos, size, griefing, resume=0, age=0):
+
+    def __init__(self, dimensionId, originPos, size, griefing, resume=0, age=0, waiting=()):
         self.dimensionId = dimensionId
         self.origin = tuple(originPos)
         self.size = float(size)
@@ -48,24 +58,28 @@ class _Job(object):
         self.ticks = NuclearExplosion.activeTicks(self.size, self.griefing)
         self.age = age
         self.next = resume
-        self.deferred = []
+        self.waiting = dict((chunk, []) for chunk in waiting)
+        self.ready = []
+        self.waited = 0
         self.crater = None
         self.areaKey = None
-        self.stalled = 0
         self.hits = {}
 
     def carved(self):
         if not self.griefing:
             return True
-        return self.crater is not None and self.next >= len(self.crater.columns) and not self.deferred
+        return self.crater is not None and self.next >= len(self.crater.columns) and not self.waiting and not self.ready
 
     def record(self):
-        return [self.dimensionId, list(self.origin), self.size, self.griefing, min([self.next] + self.deferred), self.age]
+        left = sorted(set(self.waiting) | set(chunk for chunk, _indices in self.ready))
+        return [self.dimensionId, list(self.origin), self.size, self.griefing, self.next, min(self.age, self.ticks),
+                ";".join(IrradiatedLand.chunkKey(chunk) for chunk in left)]
 
 
 def register(_ctx):
     listenServerEvent("OnSimTickServerEvent", _onTick)
     listenServerEvent("DelServerPlayerEvent", _onPlayerLeft)
+    listenServerEvent("DimensionChangeServerEvent", _onPlayerChangedDimension)
     _load()
 
 
@@ -73,8 +87,12 @@ def _onPlayerLeft(args):
     NuclearExplosionRpc.forget((args or {}).get("id"))
 
 
+def _onPlayerChangedDimension(args):
+    NuclearExplosionRpc.stopShake((args or {}).get("playerId"))
+
+
 def detonate(controllerPos, dimensionId, size):
-    griefing = _mobGriefing() and WorldSettings.enabled(Settings.NUKE_BREAKS_BLOCKS)
+    griefing = gameRule("cheat_info", "mob_griefing") and WorldSettings.enabled(Settings.NUKE_BREAKS_BLOCKS)
     job = _Job(dimensionId, NuclearExplosion.origin(controllerPos), size, griefing)
     _jobs.append(job)
     _save()
@@ -92,35 +110,30 @@ def _announceCloud(job):
     cloudY = NuclearExplosion.cloudHeight(
         y, job.radius, minY, lambda level: _destroyable(_nameAt((column[0], level, column[1]), job.dimensionId) or AIR))
     flash = "/camera @s fade time %.2f %.2f %.2f color 255 255 255" % NuclearExplosion.FLASH_SECONDS
-    shake = "/camerashake add @s %.2f %.2f positional" % (
-        SHAKE_INTENSITY, NuclearExplosion.shakeTicks(NuclearExplosion.cloudLifetime(job.size)) / 20.0)
+    shakeSeconds = NuclearExplosion.shakeTicks(NuclearExplosion.cloudLifetime(job.size)) / 20.0
     command = compFactory.CreateCommand(levelId)
     for playerId in serverApi.GetPlayerList() or ():
         if compFactory.CreateDimension(playerId).GetEntityDimensionId() == job.dimensionId:
-            Call(playerId, CLOUD_RPC, x, float(cloudY), z, job.size)
-            if NuclearExplosionRpc.wantsFlash(playerId):
-                command.SetCommand(flash, playerId)
-            if NuclearExplosionRpc.wantsShake(playerId):
-                command.SetCommand(shake, playerId)
-
-
-def _mobGriefing():
-    rules = compFactory.CreateGame(levelId).GetGameRulesInfoServer() or {}
-    return bool((rules.get("cheat_info") or {}).get("mob_griefing", True))
+            flashed = NuclearExplosionRpc.wantsFlash(playerId) and bool(command.SetCommand(flash, playerId))
+            Call(playerId, CLOUD_RPC, x, float(cloudY), z, job.size, flashed)
+            NuclearExplosionRpc.startShake(playerId, SHAKE_INTENSITY, shakeSeconds)
 
 
 def _load():
     for record in compFactory.CreateExtraData(levelId).GetExtraData(SAVE_KEY) or []:
         try:
-            dimensionId, originPos, size, griefing, resume, age = record
+            dimensionId, originPos, size, griefing, resume, age = record[:6]
+            waiting = [IrradiatedLand.parseKey(key) for key in (record[6] if len(record) > 6 else "").split(";") if key]
             _jobs.append(_Job(int(dimensionId), [float(value) for value in originPos], float(size), bool(griefing),
-                              int(resume), int(age)))
-        except (TypeError, ValueError):
+                              int(resume), int(age), waiting))
+        except (TypeError, ValueError, AttributeError):
             diagnostic("nuclear explosion record unreadable: %r" % (record,))
 
 
 def _save():
-    compFactory.CreateExtraData(levelId).SetExtraData(SAVE_KEY, [job.record() for job in _jobs])
+    records = [job.record() for job in _jobs]
+    if records != _saved[0] and WorldSettings.saveWorldData(SAVE_KEY, records):
+        _saved[0] = records
 
 
 def _onTick(_args=None):
@@ -153,10 +166,9 @@ def _blast(job):
     high = tuple(int(math.ceil(value)) for value in high)
     game = compFactory.CreateGame(levelId)
     for entityId in game.GetEntitiesInSquareArea(None, low, high, job.dimensionId) or ():
-        engineType = compFactory.CreateEngineType(entityId)
-        if not (engineType.GetEngineType() or 0) & _enum.EntityType.Mob:
+        if not Living.isLiving(entityId):
             continue
-        name = engineType.GetEngineTypeStr()
+        name = compFactory.CreateEngineType(entityId).GetEngineTypeStr()
         isPlayer = name == "minecraft:player"
         if isPlayer and game.GetPlayerGameType(entityId) == _enum.GameType.Spectator:
             continue
@@ -168,68 +180,88 @@ def _blast(job):
         if damage > 0:
             compFactory.CreateHurt(entityId).Hurt(damage, _enum.ActorDamageCause.Custom, None, None, False,
                                                   Radiation.DAMAGE_TAG)
+            if name == Living.PACKAGE:
+                continue
         motionComp = compFactory.CreateActorMotion(entityId)
         if not isPlayer:
             motionComp.SetMotion(motion)
         elif damage > 0 and game.GetPlayerGameType(entityId) != _enum.GameType.Creative \
                 and job.age - job.hits.get(entityId, -PLAYER_HIT_TICKS) >= PLAYER_HIT_TICKS:
             job.hits[entityId] = job.age
-            motionComp.SetPlayerMotion(motion)
+            motionComp.SetPlayerMotion(NuclearExplosion.syncedMotion(motion))
 
 
 def _prepare(job):
     minY, maxY = HEIGHTS.get(job.dimensionId, HEIGHTS[0])
     job.crater = NuclearExplosion.Crater(job.center, job.size, minY, maxY)
-    cx, cy, cz = job.center
-    reach = job.radius + AREA_MARGIN
-    job.areaKey = "createnuclear_nuke_%d_%d_%d_%d" % (job.dimensionId, cx, cy, cz)
+    _loadArea(job, "createnuclear_nuke_%d_%d_%d_%d" % ((job.dimensionId,) + job.center), AREA_MARGIN)
+    if job.waiting:
+        for index in range(min(job.next, len(job.crater.columns)) - 1, -1, -1):
+            x, z, _d2 = job.crater.columns[index]
+            if (x >> 4, z >> 4) in job.waiting:
+                job.waiting[(x >> 4, z >> 4)].append(index)
+        job.waiting = dict((chunk, indices) for chunk, indices in job.waiting.items() if indices)
+
+
+def _loadArea(job, key, margin):
+    minY, maxY = HEIGHTS.get(job.dimensionId, HEIGHTS[0])
+    cx, _cy, cz = job.center
+    reach = job.radius + margin
     chunkSource = compFactory.CreateChunkSource(levelId)
-    chunkSource.DeleteArea(job.areaKey)
-    chunkSource.SetAddArea(job.areaKey, job.dimensionId, (cx - reach, minY, cz - reach), (cx + reach, maxY, cz + reach))
+    chunkSource.DeleteArea(key)
+    chunkSource.SetAddArea(key, job.dimensionId, (cx - reach, minY, cz - reach), (cx + reach, maxY, cz + reach))
+    if job.areaKey:
+        chunkSource.DeleteArea(job.areaKey)
+    job.areaKey = key
 
 
 def _carve(job, deadline):
     if job.crater is None:
         _prepare(job)
+    if job.waiting:
+        _awaitChunks(job)
+    loaded = {}
+    while job.ready:
+        chunk, indices = job.ready[-1]
+        if not _chunkReady(job.dimensionId, chunk, loaded):
+            job.waiting[chunk] = indices
+            job.ready.pop()
+            continue
+        while indices:
+            if _clock() > deadline:
+                return
+            _carveColumn(job, *job.crater.columns[indices[-1]])
+            indices.pop()
+        job.ready.pop()
     columns = job.crater.columns
-    ready = {}
     while job.next < len(columns):
         if _clock() > deadline:
             return
         x, z, d2 = columns[job.next]
-        if _chunkReady(job.dimensionId, x, z, ready):
+        chunk = (x >> 4, z >> 4)
+        if _chunkReady(job.dimensionId, chunk, loaded):
             _carveColumn(job, x, z, d2)
         else:
-            job.deferred.append(job.next)
+            job.waiting.setdefault(chunk, []).insert(0, job.next)
         job.next += 1
-    if job.deferred:
-        _retryDeferred(job, deadline, ready)
 
 
-def _retryDeferred(job, deadline, ready):
-    columns = job.crater.columns
-    waiting, outOfTime = [], False
-    for index in job.deferred:
-        x, z, d2 = columns[index]
-        outOfTime = outOfTime or _clock() > deadline
-        if outOfTime or not _chunkReady(job.dimensionId, x, z, ready):
-            waiting.append(index)
-        else:
-            _carveColumn(job, x, z, d2)
-    progressed = len(waiting) < len(job.deferred)
-    job.deferred = waiting
-    job.stalled = 0 if progressed or outOfTime else job.stalled + 1
-    if waiting and job.stalled > GIVE_UP_TICKS:
-        diagnostic("nuclear explosion at %r: %d columns never loaded, skipped" % (job.center, len(waiting)))
-        job.deferred = []
+def _awaitChunks(job):
+    job.waited += 1
+    if job.waited % WAIT_PERIOD == 0:
+        for _nearest, chunk in sorted(((indices[-1], chunk) for chunk, indices in job.waiting.items()), reverse=True):
+            if _chunkReady(job.dimensionId, chunk, {}):
+                job.ready.append((chunk, job.waiting.pop(chunk)))
+    if job.waited == WIDEN_TICKS and job.waiting:
+        _loadArea(job, job.areaKey + "_wide", WIDE_MARGIN)
 
 
-def _chunkReady(dimensionId, x, z, ready):
-    key = (x >> 4, z >> 4)
-    loaded = ready.get(key)
-    if loaded is None:
-        loaded = ready[key] = bool(compFactory.CreateChunkSource(levelId).CheckChunkState(dimensionId, (x, 0, z)))
-    return loaded
+def _chunkReady(dimensionId, chunk, loaded):
+    ready = loaded.get(chunk)
+    if ready is None:
+        ready = loaded[chunk] = bool(compFactory.CreateChunkSource(levelId).CheckChunkState(
+            dimensionId, (chunk[0] << 4, 0, chunk[1] << 4)))
+    return ready
 
 
 def _nameAt(pos, dimensionId):
@@ -244,7 +276,7 @@ def _nbtValue(entry, key, default=None):
 
 def _nbtItems(data):
     items = []
-    for entry in data.get("Items") or ():
+    for entry in list(data.get("Items") or ()) + [data[key] for key in SINGLE_ITEM_KEYS if data.get(key)]:
         name, count = _nbtValue(entry, "Name"), int(_nbtValue(entry, "Count", 0) or 0)
         if not name or count <= 0:
             continue
@@ -258,57 +290,83 @@ def _nbtItems(data):
 def _containerItems(pos, dimensionId, name):
     kind = _containerCache.get(name)
     if kind is False:
-        return []
+        return [], None
     if kind in (None, "slots"):
         itemComp = compFactory.CreateItem(levelId)
         size = itemComp.GetContainerSize(pos, dimensionId)
         if size > 0:
             _containerCache[name] = "slots"
-            items = []
-            for slot in range(size):
-                item = itemComp.GetContainerItem(pos, slot, dimensionId, True)
+            stacks = [(slot, itemComp.GetContainerItem(pos, slot, dimensionId, True)) for slot in range(size)]
+            halves = _splitChest(pos, dimensionId, stacks)
+            if halves:
+                return halves
+            for slot, item in stacks:
                 if item:
-                    items.append(item)
                     itemComp.SpawnItemToContainer({}, slot, pos, dimensionId)
-            return items
+            return [item for _slot, item in stacks if item], None
     data = _blockInfo.GetBlockEntityData(dimensionId, pos) or {}
     if kind is None:
         _containerCache[name] = "nbt" if data else False
-    return _nbtItems(data)
+    return _nbtItems(data), None
+
+
+def _splitChest(pos, dimensionId, stacks):
+    data = _blockInfo.GetBlockEntityData(dimensionId, pos) or {}
+    if "pairx" not in data or len(stacks) <= int(_nbtValue(data, "CustomSize") or SINGLE_CHEST_SLOTS):
+        return None
+    half = len(stacks) // 2
+    first, second = stacks[:half], stacks[half:]
+    mine, rest = (first, second) if _nbtValue(data, "pairlead") else (second, first)
+    other = (_nbtValue(data, "pairx"), pos[1], _nbtValue(data, "pairz"))
+    return [item for _slot, item in mine if item], (other, [(slot % half, item) for slot, item in rest if item])
+
+
+def _setAir(pos, dimensionId, name):
+    _blockInfo.SetBlockNew(pos, AIR_BLOCK, 0, dimensionId, False, True)
+    if _nameAt(pos, dimensionId) not in (None, AIR, name):
+        _blockInfo.SetBlockNew(pos, AIR_BLOCK, 0, dimensionId, False, True)
 
 
 def _removeBlock(pos, dimensionId, block):
     name = block["name"]
     if name in CreateBlockInitComponent:
-        _blockInfo.SetBlockNew(pos, AIR_BLOCK, 0, dimensionId, False, True)
+        _setAir(pos, dimensionId, name)
         if ServerWorld().getEntityByPos(pos, dimensionId) is not None and _nameAt(pos, dimensionId) != name:
             onBlockRemove({"x": pos[0], "y": pos[1], "z": pos[2], "dimension": dimensionId, "dimensionId": dimensionId,
                            "fullName": name, "auxValue": block.get("aux", 0)})
         return
-    items = [] if name.endswith("shulker_box") or name == TNT else _containerItems(pos, dimensionId, name)
-    _blockInfo.SetBlockNew(pos, AIR_BLOCK, 0, dimensionId, False, True)
+    items, otherHalf = ([], None) if name.endswith("shulker_box") or name == TNT else _containerItems(pos, dimensionId, name)
+    _setAir(pos, dimensionId, name)
+    if otherHalf:
+        _refillChest(dimensionId, *otherHalf)
     if name == TNT:
         _primeTnt(pos, dimensionId)
-    from .Drops import dropItemStack
-
+    if name in FRAMES:
+        items = [{"newItemName": name, "newAuxValue": 0, "count": 1}] + items if gameRule("cheat_info", "entities_drop_loot") else []
     for item in items:
         dropItemStack(item, dimensionId, pos)
+
+
+def _refillChest(dimensionId, pos, stacks):
+    itemComp = compFactory.CreateItem(levelId)
+    for slot, item in stacks:
+        itemComp.SpawnItemToContainer(item, slot, pos, dimensionId)
+    if stacks:
+        afterNativeWrite(pos, dimensionId)
 
 
 def _primeTnt(pos, dimensionId):
     entityId = GameSystem.CreateEngineEntityByTypeStr(TNT, (pos[0] + 0.5, pos[1], pos[2] + 0.5), (0, 0), dimensionId)
     if entityId:
-        compFactory.CreateGame(levelId).AddTimer(random.randint(*TNT_FUSE_TICKS) / 20.0, _detonateTnt, entityId)
+        compFactory.CreateGame(levelId).AddTimer(random.randint(*TNT_FUSE_TICKS) / 20.0, _detonateTnt, entityId, dimensionId)
 
 
-def _detonateTnt(entityId):
-    if not compFactory.CreateGame(levelId).IsEntityAlive(entityId):
-        return
+def _detonateTnt(entityId, dimensionId):
     pos = compFactory.CreatePos(entityId).GetFootPos()
-    if pos:
-        compFactory.CreateExplosion(levelId).CreateExplosion((pos[0], pos[1] + 0.0625, pos[2]), TNT_POWER, False, True,
-                                                             entityId, entityId)
-    GameSystem.DestroyEntity(entityId)
+    creator = explosionCreator(dimensionId, pos) if pos else None
+    if creator and compFactory.CreateExplosion(levelId).CreateExplosion((pos[0], pos[1] + 0.0625, pos[2]), TNT_POWER, False, True,
+                                                                        entityId, creator):
+        GameSystem.DestroyEntity(entityId)
 
 
 def _carveColumn(job, x, z, d2):
@@ -331,8 +389,13 @@ def _carveColumn(job, x, z, d2):
         if below in carved:
             continue
         name = names[below] if below in names else _nameAt((x, below, z), dimensionId)
-        if name and name != AIR:
+        if name and name != AIR and not _isLiquid((x, below, z), dimensionId, name):
             _blockInfo.SetBlockNew((x, y, z), FIRE_BLOCK, 0, dimensionId, False, True)
+
+
+def _isLiquid(pos, dimensionId, name):
+    liquid = _blockInfo.GetLiquidBlock(pos, dimensionId)
+    return bool(liquid) and liquid.get("name") == name
 
 
 def _destroyable(name):

@@ -30,6 +30,7 @@ BUCKET_TAKING_BLOCKS = frozenset(("createnuclear:reactor_fluid_input",))
 ULTRAWARM_DIMENSIONS = frozenset((1,))
 VAPORIZE_SOUND = "random.fizz"
 VAPORIZE_PARTICLE = "minecraft:water_evaporation_bucket_emitter"
+VAPORIZE_RPC = "CreateNuclearVaporizeSmoke"
 
 
 FOG_START = -8.0
@@ -48,6 +49,12 @@ SOUND_SWAP_RANGE = 1.5
 SOUND_SWAP_LISTENERS = 24.0
 SOUND_SWAPS = frozenset([(ENGINE_EMPTY_SOUND, empty) for empty, _fill in BUCKET_SOUNDS.values()]
                         + [(ENGINE_FILL_SOUND, fill) for _empty, fill in BUCKET_SOUNDS.values()])
+
+
+def liquidHeight(depth, covered):
+    if covered:
+        return 1.0
+    return (8 - depth if 0 <= depth < 8 else 8) / 9.0
 
 
 def fogColor(rgb):

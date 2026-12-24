@@ -14,9 +14,14 @@ USE_INTERVAL = 0.25
 _emitters = []
 _ticks = [0]
 _lastUse = [0.0]
+_mining = [lambda: False]
 
 
-def register(_ctx):
+def register(ctx):
+    if ctx.hasCapability("tap_item_use"):
+        from ..CreateSDK.ClientHoldToMine import isMining
+
+        _mining[0] = isMining
     listenClientEvent("OnScriptTickClient", _tick)
     listenClientEvent("ClientItemTryUseEvent", _onItemTryUse)
 
@@ -49,7 +54,7 @@ def _tick(_args=None):
 
 
 def _onItemTryUse(args):
-    if (args.get("itemDict") or {}).get("newItemName") != IrradiatedLand.EXTRACTOR:
+    if (args.get("itemDict") or {}).get("newItemName") != IrradiatedLand.EXTRACTOR or args.get("cancel") or _mining[0]():
         return
     now = time.time()
     if now - _lastUse[0] < USE_INTERVAL:

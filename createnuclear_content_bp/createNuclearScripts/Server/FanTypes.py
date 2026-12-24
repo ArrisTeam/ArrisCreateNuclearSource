@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 
+from ..CreateSDK.FanApi import registerFireResistantItem
 from ..CreateSDK.Log import diagnostic
-from ..QuModLibs.Server import serverApi
 from ..Shared import FanTypes, Radiation
+from .Living import isLiving
 from .Radiation import contaminate, hurt
-
-compFactory = serverApi.GetEngineCompFactory()
-_MOB = serverApi.GetMinecraftEnum().EntityType.Mob
 
 
 def _report(what, typeId, result):
@@ -35,11 +33,13 @@ def register(ctx):
                 _report("transparent " + blockName, typeId, fans.addTransparentBlock(blockName))
         if spec.get("radiation") and ctx.hasCapability("fan_entity_handlers"):
             _report("entity handler", typeId, fans.registerEntityHandler(typeId, _radiationHandler(spec["radiation"])))
+    for name in FanTypes.FIRE_RESISTANT_ITEMS:
+        registerFireResistantItem(name)
 
 
 def _radiationHandler(numbers):
     def handler(entityId, _entityType, _dimensionId, _ticks):
-        if not (compFactory.CreateEngineType(entityId).GetEngineType() or 0) & _MOB:
+        if not isLiving(entityId):
             return
         contaminate(entityId, numbers["dose"], numbers["ticks"])
         hurt(entityId, numbers["damage"], Radiation.FAN_DAMAGE_TAG, resisted=False)

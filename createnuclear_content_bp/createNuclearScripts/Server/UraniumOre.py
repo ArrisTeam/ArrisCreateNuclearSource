@@ -5,6 +5,7 @@ from ..Shared import UraniumOre
 from .EventListen import listenServerEvent
 
 compFactory = serverApi.GetEngineCompFactory()
+_SPECTATOR = serverApi.GetMinecraftEnum().GameType.Spectator
 _ORES = frozenset(UraniumOre.ORES)
 
 
@@ -46,4 +47,22 @@ def _onUse(args):
 
 def _onRandomTick(args):
     if args.get("fullName") in _ORES and args.get("auxValue"):
-        _setLit((args["posX"], args["posY"], args["posZ"]), args.get("dimensionId", 0), False)
+        pos, dimensionId = (args["posX"], args["posY"], args["posZ"]), args.get("dimensionId", 0)
+        if not _steppedOn(pos, dimensionId):
+            _setLit(pos, dimensionId, False)
+
+
+def _steppedOn(pos, dimensionId):
+    low = (pos[0], pos[1] + 1, pos[2])
+    high = (pos[0] + 1, pos[1] + 1 + UraniumOre.STEP_DEPTH, pos[2] + 1)
+    game, players = compFactory.CreateGame(levelId), None
+    for entityId in game.GetEntitiesInSquareArea(None, low, high, dimensionId) or ():
+        foot = compFactory.CreatePos(entityId).GetFootPos()
+        if not foot or UraniumOre.blockUnder(foot) != pos:
+            continue
+        players = serverApi.GetPlayerList() or () if players is None else players
+        if entityId not in players:
+            return True
+        if not compFactory.CreatePlayer(entityId).isSneaking() and game.GetPlayerGameType(entityId) != _SPECTATOR:
+            return True
+    return False

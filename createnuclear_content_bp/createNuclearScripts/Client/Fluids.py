@@ -1,13 +1,11 @@
 # -*- coding: utf-8 -*-
 
 import math
-import time
 
 from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Client import clientApi, levelId
-from ..Shared import Dispensers
-from ..Shared.Fluids import (BUCKET_AMOUNT, BUCKET_SOURCES, BUCKET_TAKING_BLOCKS, EMPTY_BUCKET, FLUID_FOG, FLUIDS, FOG_START,
-                             LIQUID_BLOCKS, VAPORIZE_PARTICLE, fogColor, langKey, vaporizes)
+from ..Shared.Fluids import (BUCKET_AMOUNT, EMPTY_BUCKET, FLUID_FOG, FLUIDS, FOG_START, LIQUID_BLOCKS, fogColor, langKey,
+                             liquidHeight)
 from . import LocalComps
 from .EventListen import listenClientEvent
 
@@ -33,16 +31,23 @@ def register(ctx):
         if ctx.hasCapability("fluid_display_names"):
             _report("name", fluid, fluids.registerDisplayName(fluid, _utf8(game.GetChinese(langKey(fluid)))))
     listenClientEvent("OnScriptTickClient", _onFogTick)
-    listenClientEvent("ClientItemUseOnEvent", _onLocalVaporize)
+
+
+def _fluidAt(camera):
+    cell = tuple(int(math.floor(value)) for value in camera)
+    blockInfo = LocalComps.levelComp("BlockInfo")
+    block = blockInfo.GetBlock(cell)
+    fluid = LIQUID_BLOCKS.get(block[0]) if block else None
+    if fluid is None:
+        return None
+    above = blockInfo.GetBlock((cell[0], cell[1] + 1, cell[2]))
+    covered = bool(above) and LIQUID_BLOCKS.get(above[0]) == fluid
+    return fluid if camera[1] - cell[1] < liquidHeight(block[1], covered) else None
 
 
 def _onFogTick(_args=None):
     camera = LocalComps.levelComp("Camera").GetPosition()
-    fluid = None
-    if camera:
-        cell = tuple(int(math.floor(value)) for value in camera)
-        block = LocalComps.levelComp("BlockInfo").GetBlock(cell)
-        fluid = LIQUID_BLOCKS.get(block[0]) if block else None
+    fluid = _fluidAt(camera) if camera else None
     if fluid == _fogFluid[0]:
         return
     _fogFluid[0] = fluid
@@ -54,22 +59,3 @@ def _onFogTick(_args=None):
     color, end = FLUID_FOG[fluid]
     fog.SetFogColor(fogColor(color))
     fog.SetFogLength(FOG_START, end)
-
-
-VAPORIZE_REPEAT_SECONDS = 0.25
-_lastVaporize = [0.0]
-
-
-def _onLocalVaporize(args):
-    if args.get("entityId") != clientApi.GetLocalPlayerId() or args.get("blockName") in BUCKET_TAKING_BLOCKS:
-        return
-    fluid = BUCKET_SOURCES.get((args.get("itemDict") or {}).get("newItemName"))
-    if fluid is None or not vaporizes(fluid, clientApi.GetEngineCompFactory().CreateGame(levelId).GetCurrentDimension()):
-        return
-    now = time.time()
-    if now - _lastVaporize[0] < VAPORIZE_REPEAT_SECONDS:
-        return
-    _lastVaporize[0] = now
-    offset = Dispensers.FACING.get(args.get("face"), (0, 1, 0))
-    center = (args["x"] + offset[0] + 0.5, args["y"] + offset[1] + 0.5, args["z"] + offset[2] + 0.5)
-    clientApi.GetEngineCompFactory().CreateParticleSystem(None).Create(VAPORIZE_PARTICLE, center, (0, 0, 0))

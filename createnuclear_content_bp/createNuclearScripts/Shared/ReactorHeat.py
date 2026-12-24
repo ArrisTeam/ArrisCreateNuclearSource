@@ -40,6 +40,7 @@ FLUID_TYPES = {
     "createnuclear:nitrogen": FluidType(8196, 100),
 }
 FALLBACK_FLUID = FluidType(-1, -1)
+_FLUID_RANK = {"minecraft:water": 0, "createnuclear:uranium": 1}
 LIQUID_TIMER = 3600
 FLUID_DIVISORS = {5: 40, 7: 147, 9: 360}
 TARGET_RATIO = 6
@@ -56,6 +57,10 @@ def fluidType(fluid):
     if not fluid:
         return None
     return FLUID_TYPES.get(fluid, FALLBACK_FLUID)
+
+
+def coolantOf(fluids):
+    return min(fluids, key=lambda fluid: _FLUID_RANK.get(fluid, 2)) if fluids else None
 
 
 def heatLevel(heat, size):

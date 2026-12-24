@@ -2,16 +2,18 @@
 
 import math
 import time
+import traceback
 
 from ..CreateSDK.ChunkTouch import touchChunk
 from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import IrradiatedLand, Radiation
+from . import WorldSettings
 from .EventListen import listenServerEvent
 from .NuclearExplosion import HEIGHTS
 
 compFactory = serverApi.GetEngineCompFactory()
-_clock = getattr(time, "clock", None) or time.time
+_clock = time.clock if traceback.sys.platform == "win32" and hasattr(time, "clock") else time.time
 SAVE_KEY = "createnuclear:irradiated_zones"
 JOBS_KEY = "createnuclear:irradiated_jobs"
 DOSE = IrradiatedLand.DOSE
@@ -41,6 +43,7 @@ class _Job(object):
         self.ready = []
         self.batch = FIRST_BATCH
         self.nextRound = 0
+        self.pausedUntil = 0
         self.failed = 0
 
     def record(self):
@@ -91,14 +94,16 @@ def _forget(dimensionId, chunkPos):
 
 
 def _saveJobs():
-    compFactory.CreateExtraData(levelId).SetExtraData(JOBS_KEY, [job.record() for job in _jobs])
+    WorldSettings.saveWorldData(JOBS_KEY, [job.record() for job in _jobs])
 
 
 def _save():
     record = dict((str(dimension), chunks) for dimension, chunks in _zones.items() if chunks)
-    compFactory.CreateExtraData(levelId).SetExtraData(SAVE_KEY, record)
+    written = WorldSettings.saveWorldData(SAVE_KEY, record)
     _saveJobs()
-    _unsaved.clear()
+    if written:
+        _unsaved.clear()
+    return written
 
 
 def _heights(dimensionId):
@@ -163,6 +168,8 @@ def _onTick(_args=None):
         return
     deadline = _clock() + BUDGET
     for job in list(_jobs):
+        if _tick[0] < job.pausedUntil:
+            continue
         if not (job.queue or job.scanned or job.ready):
             if _tick[0] < job.nextRound:
                 continue
@@ -193,8 +200,10 @@ def _work(job, deadline):
                 saved = (job.dimensionId, IrradiatedLand.chunkKey(chunkPos)) not in _unsaved
                 (job.ready if saved else job.scanned).append(chunkPos)
             job.queue.pop(0)
+        elif not _save():
+            job.pausedUntil = _tick[0] + RETRY_PERIOD
+            return True
         else:
-            _save()
             job.ready, job.scanned = job.scanned, []
             job.batch *= 2
     return True
@@ -259,6 +268,13 @@ def _repair(deadline):
                     diagnostic("irradiated land: %d columns not restored to the irradiated biome in chunk %r" % (failed, chunkPos))
         if not chunks:
             del _repairs[dimensionId]
+
+
+def registerTapUse(_ctx):
+    from ..CreateSDK.ServerTapItemUse import register as registerTapItemUse
+    from .IrradiatedLandRpc import useByTap
+
+    registerTapItemUse(IrradiatedLand.EXTRACTOR, useByTap)
 
 
 def restore(dimensionId, pos):

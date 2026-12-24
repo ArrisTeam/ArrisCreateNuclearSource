@@ -11,6 +11,9 @@ MARK_PREFIX = "createnuclear:tipped_arrow/"
 EFFECT_DIVISOR = 8
 RECIPE_COUNT = 8
 ARROW_KEY = "createnuclear:tipped_arrow"
+PLAIN = "plain"
+EYE_HEIGHT = 1.62
+SHOT_REACH = 3.0
 TRAIL_RPC = "CreateNuclearTippedArrowShot"
 TRAIL_RATE = 10
 _TEXT = (str, type(u""))
@@ -36,6 +39,45 @@ def markedPotion(extraId):
         return None
     potion = extraId[len(MARK_PREFIX):]
     return potion if potion in Potions.POTIONS else None
+
+
+def potionOf(item):
+    item = item or {}
+    name = item.get("newItemName")
+    return markedPotion(item.get("extraId")) if name == VANILLA_ARROW else ARROWS.get(name)
+
+
+def countOf(potion, items):
+    return sum(int(item.get("count") or 1) for item in items if potionOf(item) == potion)
+
+
+def _bare(tag):
+    return tag.get("__value__") if isinstance(tag, dict) and "__type__" in tag else tag
+
+
+def customName(item):
+    tag = _bare((item or {}).get("userData"))
+    display = _bare(tag.get("display")) if isinstance(tag, dict) else None
+    name = _bare(display.get("Name")) if isinstance(display, dict) else None
+    if not name or not isinstance(name, _TEXT):
+        return None
+    return name if isinstance(name, str) else name.encode("utf-8")
+
+
+def nameTag(name):
+    return {"display": {"Name": {"__type__": 8, "__value__": name}}}
+
+
+def _sameArrow(a, b):
+    return a.get("newItemName") == VANILLA_ARROW == b.get("newItemName") and potionOf(a) == potionOf(b)
+
+
+def lostOne(old, new):
+    old, new = old or {}, new or {}
+    before, after = int(old.get("count") or 0), int(new.get("count") or 0)
+    if before == 1 and after == 0:
+        return old.get("newItemName") == VANILLA_ARROW
+    return _sameArrow(old, new) and after == before - 1
 
 
 def effectTicks(ticks):

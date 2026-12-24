@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import math
 import random
 
 from ..QuModLibs.Server import levelId, serverApi
@@ -10,6 +11,7 @@ from .ReactorInputs import takeRods
 
 compFactory = serverApi.GetEngineCompFactory()
 AIR = {"name": "minecraft:air", "aux": 0}
+EMPTIED = frozenset(("minecraft:air", "minecraft:water", "minecraft:flowing_water", "minecraft:fire", "minecraft:soul_fire"))
 _random = random.Random()
 
 
@@ -31,38 +33,45 @@ def _typeOf(entityId):
     return name
 
 
-def _sourceType(sourceId, center, dimensionId):
-    if sourceId and sourceId != "-1":
-        name = _typeOf(sourceId)
-        if name in ExplosionDrops.POWERS:
-            return name
-    reach = ExplosionDrops.SOURCE_REACH
-    low = (center[0] - reach, center[1] - reach, center[2] - reach)
-    high = (center[0] + reach, center[1] + reach, center[2] + reach)
-    for entityId in compFactory.CreateGame(levelId).GetEntitiesInSquareArea(None, low, high, dimensionId) or ():
-        name = _typeOf(entityId)
-        if name in ExplosionDrops.POWERS:
-            return name
-    return None
+def _nameAt(blockInfo, pos, dimensionId):
+    block = blockInfo.GetBlockNew(pos, dimensionId)
+    return block.get("name") if block else None
+
+
+def _blastRadius(sourceId, center, dimensionId):
+    hasSource = bool(sourceId) and str(sourceId) != "-1"
+    if not center or (hasSource and _typeOf(sourceId) not in ExplosionDrops.POWERS):
+        return None
+    cell = [int(math.floor(value)) for value in center]
+    low = tuple(value - ExplosionDrops.SOURCE_REACH for value in cell)
+    high = tuple(value + ExplosionDrops.SOURCE_REACH + 1 for value in cell)
+    found = [(_typeOf(entityId), compFactory.CreatePos(entityId).GetFootPos()) for entityId
+             in compFactory.CreateGame(levelId).GetEntitiesInSquareArea(None, low, high, dimensionId) or ()]
+    kind = ExplosionDrops.source(center, [entry for entry in found if entry[1]])
+    if kind is None and not hasSource:
+        kind = ExplosionDrops.BLOCK_BLAST
+    return ExplosionDrops.POWERS.get(kind)
 
 
 def _onExplosion(args):
     blocks = args.get("blocks") or []
     dimensionId = args.get("dimensionId", 0)
     blockInfo = compFactory.CreateBlockInfo(levelId)
-    found = []
+    found, watched = [], []
     for index, entry in enumerate(blocks):
+        if len(entry) > 3 and entry[3]:
+            continue
         pos = (int(entry[0]), int(entry[1]), int(entry[2]))
-        block = blockInfo.GetBlockNew(pos, dimensionId)
-        name = block.get("name") if block else None
-        if name in ExplosionDrops.HANDLED and not (len(entry) > 3 and entry[3]):
+        name = _nameAt(blockInfo, pos, dimensionId)
+        if name in ExplosionDrops.HANDLED:
             found.append((index, pos, name))
-    if not found:
+        elif name and name.startswith("minecraft:") and name not in EMPTIED:
+            watched.append(pos)
+    radius = _blastRadius(args.get("sourceId"), args.get("explodePos"), dimensionId) if found else None
+    if radius is None:
         return
-    center = tuple(float(value) for value in (args.get("explodePos") or (0.0, 0.0, 0.0)))
-    sourceType = _sourceType(args.get("sourceId"), center, dimensionId)
-    if sourceType in ExplosionDrops.NO_DECAY:
-        return
+    if not watched:
+        watched.append(found.pop(0)[1])
     blockState = compFactory.CreateBlockState(levelId)
     taken = []
     for index, pos, name in found:
@@ -72,15 +81,16 @@ def _onExplosion(args):
         else:
             blocks[index] = (entry[0], entry[1], entry[2], True)
         taken.append((pos, name, blockState.GetBlockStates(pos, dimensionId) or {}))
-    radius = ExplosionDrops.radius(sourceType, center, [entry[:3] for entry in blocks])
-    compFactory.CreateGame(levelId).AddTimer(0.0, _settle, taken, radius, dimensionId)
+    if taken:
+        compFactory.CreateGame(levelId).AddTimer(0.0, _settle, taken, watched, radius, dimensionId)
 
 
-def _settle(taken, radius, dimensionId):
+def _settle(taken, watched, radius, dimensionId):
     blockInfo = compFactory.CreateBlockInfo(levelId)
+    if not any(_nameAt(blockInfo, pos, dimensionId) in EMPTIED for pos in watched):
+        return
     for pos, name, states in taken:
-        block = blockInfo.GetBlockNew(pos, dimensionId)
-        if not block or block.get("name") != name:
+        if _nameAt(blockInfo, pos, dimensionId) != name:
             continue
         if name == ExplosionDrops.ROD_INPUT:
             rods = takeRods(pos, dimensionId, ReactorInputs.ROD_STACK)

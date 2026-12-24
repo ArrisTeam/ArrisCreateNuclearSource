@@ -27,3 +27,9 @@ def register(_ctx):
               ReactorBlueprint.withCells, ReactorBlueprint.SCREEN_TITLE)
     _open[:] = [openReactorBlueprintScreen]
     listenServerEvent("ServerItemTryUseEvent", _onItemTryUse)
+
+
+def registerTapUse(_ctx):
+    from ..CreateSDK.ServerTapItemUse import register as registerTapItemUse
+
+    registerTapItemUse(ReactorBlueprint.BLUEPRINT, _onItemTryUse)

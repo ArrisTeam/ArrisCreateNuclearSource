@@ -1,14 +1,18 @@
 # -*- coding: utf-8 -*-
 
+import struct
+
 BIOME = "createnuclear:irradiated_land"
 BIOME_NAME = "irradiated_land"
 DOSE = 25.0
+GRASS, FOLIAGE = 0x8C8F5B, 0x565E3E
 CENTER_ABOVE = 5
 RADIUS_PER_SIZE = 30
 CELL = 4
 CHUNK = 16
 EXTRACTOR = "createnuclear:biome_irradiation_extractor"
 MAX_CHARGE = 8
+_FLOAT = struct.Struct("f")
 
 
 def center(controllerPos):
@@ -16,8 +20,12 @@ def center(controllerPos):
     return (int(x), int(y) + CENTER_ABOVE, int(z))
 
 
+def _single(value):
+    return _FLOAT.unpack(_FLOAT.pack(value))[0]
+
+
 def radiusOf(size):
-    return int(size * RADIUS_PER_SIZE)
+    return int(_single(_single(size) * RADIUS_PER_SIZE))
 
 
 def chunkRange(centerPos, radius):

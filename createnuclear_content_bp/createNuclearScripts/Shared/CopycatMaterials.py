@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from ..CreateSDK.Copycats import addTranslucentMaterials, limitNamespaceMaterials
+from . import IrradiatedLand
 from .Ores import ORES
 
 NAMES = tuple(sorted(ORES)) + (
@@ -24,6 +25,10 @@ NAMES = tuple(sorted(ORES)) + (
 TRANSLUCENT = ("createnuclear:reinforced_glass",)
 
 
-def register(_ctx):
+def register(ctx):
     limitNamespaceMaterials("createnuclear", NAMES)
     addTranslucentMaterials(TRANSLUCENT)
+    if ctx.hasCapability("biome_tints"):
+        from ..CreateSDK.BiomeTints import addBiome
+
+        addBiome(IrradiatedLand.BIOME, IrradiatedLand.GRASS, IrradiatedLand.FOLIAGE)

@@ -18,9 +18,16 @@ def CreateNuclearUseExtractor(playerId, slot):
         return
     if not isinstance(slot, int) or isinstance(slot, bool) or not 0 <= slot < HOTBAR_SLOTS:
         return
+    if _compFactory.CreateItem(playerId).GetSelectSlotId() == slot:
+        _extract(playerId, slot)
+
+
+def useByTap(args):
+    _extract(args["playerId"], _compFactory.CreateItem(args["playerId"]).GetSelectSlotId())
+
+
+def _extract(playerId, slot):
     itemComp = _compFactory.CreateItem(playerId)
-    if itemComp.GetSelectSlotId() != slot:
-        return
     item = itemComp.GetPlayerItem(_INVENTORY, slot, True)
     if not item or item.get("newItemName") != IrradiatedLand.EXTRACTOR:
         return

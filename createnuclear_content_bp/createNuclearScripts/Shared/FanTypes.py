@@ -10,6 +10,7 @@ IRRADIATED_PARTICLE = "createnuclear:enriched_irradiated"
 
 PRIORITY = 301
 LIMITS = (1, 0, 12, 0)
+FIRE_RESISTANT_ITEMS = ("createnuclear:biome_irradiation_extractor",)
 
 TYPES = {
     SNOW_POWDER: {

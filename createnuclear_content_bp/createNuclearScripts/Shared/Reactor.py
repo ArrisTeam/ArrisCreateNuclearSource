@@ -93,19 +93,24 @@ def rotate(offset, turns):
     return x, y, z
 
 
-def matches(blockAt, size, direction):
-    turns = QUARTER_TURNS[direction]
-    for char, offset in _OFFSETS[size]:
+def misfit(blockAt, size, direction, start=0):
+    turns, cells, index = QUARTER_TURNS[direction], _OFFSETS[size], start
+    for _cell in cells:
+        char, offset = cells[index]
         if blockAt(rotate(offset, turns)) not in LEGEND[char]:
-            return False
-    return True
+            return index
+        index = index + 1 if index + 1 < len(cells) else 0
+    return None
 
 
-def findStructure(blockAt):
+def findStructure(blockAt, misfits=None):
+    misfits = {} if misfits is None else misfits
     for direction in DIRECTIONS:
         for size in PATTERNS:
-            if matches(blockAt, size, direction):
+            wrong = misfit(blockAt, size, direction, misfits.get((direction, size), 0))
+            if wrong is None:
                 return size, COUNTER_CLOCKWISE[direction]
+            misfits[(direction, size)] = wrong
     return None
 
 
@@ -140,6 +145,17 @@ def shell(box):
 
 def inScanRange(controller, pos):
     return all(abs(controller[axis] - pos[axis]) <= SCAN[axis] for axis in range(3))
+
+
+def controllerOffsets():
+    found = set()
+    for cells in _OFFSETS.values():
+        for char, offset in cells:
+            if char == "A":
+                for turns in range(4):
+                    dx, dy, dz = rotate(offset, turns)
+                    found.add((-dx, -dy, -dz))
+    return found
 
 
 def framePositions(controllerPos, size, facing):
@@ -253,3 +269,20 @@ def outputShaftTarget(pos, stateFacing):
     dx, dy, dz = (-value for value in vector)
     axis = "x" if dx else ("y" if dy else "z")
     return (pos[0] + dx, pos[1] + dy, pos[2] + dz), axis
+
+
+SHAFT = "create:shaft"
+
+
+def outputShaftAssist(click):
+    found = outputShaftTarget(click.pos, click.states.get("minecraft:facing_direction"))
+    if found is None or not click.replaceable(found[0]):
+        return None
+    return found[0], SHAFT, {"create:axis": found[1], "create:mode": "block"}
+
+
+def registerOutputAssist(ctx):
+    from ..CreateSDK.AssistRules import register
+
+    if register:
+        register(OUTPUT, (SHAFT,), (OUTPUT,), outputShaftAssist)

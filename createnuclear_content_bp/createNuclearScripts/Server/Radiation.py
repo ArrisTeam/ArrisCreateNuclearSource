@@ -7,6 +7,7 @@ from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Radiation, Settings
 from . import IrradiatedLand, WorldSettings
 from .EventListen import listenServerEvent
+from .Living import isLiving
 
 compFactory = serverApi.GetEngineCompFactory()
 _enum = serverApi.GetMinecraftEnum()
@@ -25,6 +26,7 @@ class _State(object):
 
 _state = _State()
 _resistances = {}
+_UNAFFECTED = Radiation.ENTITY_BLACKLIST | frozenset(Radiation.IMMUNE_ENTITIES) | Radiation.EFFECT_PROOF
 
 
 class RadiationEffect(StatusEffect):
@@ -35,6 +37,8 @@ class RadiationEffect(StatusEffect):
         return Radiation.EFFECT_PERIOD
 
     def applyTick(self, instance):
+        if not isLiving(instance.entityId):
+            return
         _state.sources.append(instance.entityId)
         hurt(instance.entityId, Radiation.damageFor(instance.amplifier))
 
@@ -58,6 +62,8 @@ def register(_ctx):
     listenServerEvent("EntityPickupItemServerEvent", _onPickup)
     listenServerEvent("AddEntityServerEvent", _onEntityAdded)
     listenServerEvent("PlayerDieEvent", _onPlayerDied)
+    listenServerEvent("PlayerRespawnEvent", _onPlayerRespawning)
+    listenServerEvent("PlayerRespawnFinishServerEvent", _onPlayerRespawned)
     listenServerEvent("DelServerPlayerEvent", _onPlayerLeft)
     listenServerEvent("OnNewArmorExchangeServerEvent", _onArmorChanged)
 
@@ -68,6 +74,14 @@ def _onArmorChanged(args):
 
 def _onPlayerDied(args):
     _state.contagion.doses.pop(args.get("id"), None)
+
+
+def _onPlayerRespawning(args):
+    _state.contagion.doses.pop(args.get("id"), None)
+
+
+def _onPlayerRespawned(args):
+    _state.contagion.doses.pop(args.get("playerId"), None)
 
 
 def _onPlayerLeft(args):
@@ -99,10 +113,8 @@ def canBeIrradiated(entityId):
         return False
     if entityId in _state.spared:
         return False
-    engineType = compFactory.CreateEngineType(entityId)
-    name = engineType.GetEngineTypeStr()
-    if not (engineType.GetEngineType() or 0) & _enum.EntityType.Mob \
-            or name in Radiation.ENTITY_BLACKLIST or name in Radiation.IMMUNE_ENTITIES:
+    name = compFactory.CreateEngineType(entityId).GetEngineTypeStr()
+    if not isLiving(entityId) or name in _UNAFFECTED:
         if name:
             _state.spared.add(entityId)
         return False
@@ -140,8 +152,7 @@ def _equipmentDose(entityId):
 
 
 def _isMob(entityId):
-    return bool(entityId) and bool((compFactory.CreateEngineType(entityId).GetEngineType() or 0) & _enum.EntityType.Mob) \
-        and not _isPlayer(entityId)
+    return isLiving(entityId) and not _isPlayer(entityId)
 
 
 def _onPickup(args):

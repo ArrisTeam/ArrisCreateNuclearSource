@@ -3,6 +3,7 @@
 import time
 
 from ..CreateSDK import Presence
+from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Server import AllowCall, Call, InjectHttpPlayerId, getOwnerPlayerId, levelId, serverApi
 from ..Shared import Settings
 from .EventListen import listenServerEvent
@@ -15,6 +16,7 @@ STATE_RPC = "CreateNuclearWorldSettingsState"
 
 _state = {}
 _lastCall = {}
+_unwritable = set()
 
 
 def register(_ctx):
@@ -25,6 +27,15 @@ def _onPlayerLeft(args):
     playerId = (args or {}).get("id")
     for key in [key for key in _lastCall if key[0] == playerId]:
         del _lastCall[key]
+
+
+def saveWorldData(key, value):
+    if compFactory.CreateExtraData(levelId).SetExtraData(key, value):
+        return True
+    if key not in _unwritable:
+        _unwritable.add(key)
+        diagnostic("world data %s cannot be saved" % key)
+    return False
 
 
 def _current():
@@ -55,10 +66,8 @@ def _cooledDown(playerId, endpoint, seconds):
     return True
 
 
-def _accepts(playerId, endpoint, seconds):
-    if not Presence.isReady("server") or not playerId or playerId not in (serverApi.GetPlayerList() or ()):
-        return False
-    return _cooledDown(playerId, endpoint, seconds)
+def _online(playerId):
+    return Presence.isReady("server") and bool(playerId) and playerId in (serverApi.GetPlayerList() or ())
 
 
 def _send(playerId):
@@ -68,7 +77,7 @@ def _send(playerId):
 def _set(key, value):
     values = _current()
     values[key] = value
-    compFactory.CreateExtraData(levelId).SetExtraData(Settings.WORLD.storageKey, Settings.WORLD.toStored(values))
+    saveWorldData(Settings.WORLD.storageKey, Settings.WORLD.toStored(values))
     for playerId in serverApi.GetPlayerList() or ():
         _send(playerId)
 
@@ -76,9 +85,8 @@ def _set(key, value):
 @AllowCall
 @InjectHttpPlayerId
 def CreateNuclearWorldSettingsRequest(playerId, *args, **kwargs):
-    if args or kwargs or not _accepts(playerId, "request", REQUEST_COOLDOWN):
-        return
-    _send(playerId)
+    if not args and not kwargs and _online(playerId) and _cooledDown(playerId, "request", REQUEST_COOLDOWN):
+        _send(playerId)
 
 
 @AllowCall
@@ -86,10 +94,10 @@ def CreateNuclearWorldSettingsRequest(playerId, *args, **kwargs):
 def CreateNuclearWorldSettingsSet(playerId, *args, **kwargs):
     if kwargs or len(args) != 2 or not Settings.WORLD.isValidValue(args[0], args[1]):
         return
-    if not _accepts(playerId, "set", SET_COOLDOWN):
+    if not _online(playerId):
         return
     key, value = Settings.WORLD.settingKey(args[0]), args[1]
-    if not mayEdit(playerId) or enabled(key) == value:
+    if mayEdit(playerId) and enabled(key) != value:
+        _set(key, value)
+    elif _cooledDown(playerId, "set", SET_COOLDOWN):
         _send(playerId)
-        return
-    _set(key, value)
