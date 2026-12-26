@@ -75,6 +75,13 @@ def controllers():
     return _controllers
 
 
+def transferring(dimensionId, pos):
+    # During a sliced capture or landing there must only be one material owner.
+    system = serverApi.GetSystem("ValkyrienBE", "ValkyrienBEServerSystem")
+    check = getattr(system, "IsSnapshotWorldCellBusy", None)
+    return bool(check and check(dimensionId, pos))
+
+
 def _forget(entity):
     key = (entity.dimensionId, tuple(entity.blockPos))
     if _controllers.get(key) is entity:
@@ -201,6 +208,9 @@ def _touched(comp, key, cells):
 
 def _updateStructure(key, comp, onBeat):
     dimensionId, pos = key
+    if transferring(dimensionId, pos):
+        _due[key] = SETTLE_TICKS
+        return
     if _moved(comp, pos):
         _voidParts(comp)
         _due.setdefault(key, 0)
@@ -238,7 +248,9 @@ def assemble(comp, pos, dimensionId, found, blocks):
     wasAssembled = comp.assembled
     comp.size, comp.facing = found
     comp.assembled = True
-    setControllerStates(pos, dimensionId, assembled=True)
+    # A moving reactor can be started or stopped without changing its baked
+    # palette. Reconcile both bits when terrain takes ownership again.
+    setControllerStates(pos, dimensionId, assembled=True, active=bool(comp.active))
     _registerParts(comp, pos, dimensionId, blocks)
     if not wasAssembled:
         _notify(pos, dimensionId, "createnuclear.notification.reactor.assembled", "motor_assemble")
@@ -418,7 +430,7 @@ def _afterControllerRemoved(pos, dimensionId, guarded):
         from .Drops import dropItemStack
 
         dropItemStack(blueprint, dimensionId, pos)
-    if assembled:
+    if assembled and not guarded:
         ReactorNotify.actionbar(pos, "gold", ["createnuclear.notification.reactor.disassembled"])
     from . import ReactorAlarms, ReactorOutputs
 
@@ -457,6 +469,9 @@ def _onControllerUse(args):
     if args.get("blockName") != Reactor.CONTROLLER:
         return
     pos, dimensionId, playerId = (args["x"], args["y"], args["z"]), args.get("dimensionId", 0), args["playerId"]
+    if transferring(dimensionId, pos):
+        args["cancel"] = True
+        return
     entity = _controllers.get((dimensionId, pos))
     comp = entity.getComponent(CONTROLLER_COMPONENT) if entity is not None else None
     if comp is None or not comp.assembled:
@@ -477,6 +492,8 @@ def _onControllerUse(args):
 
 def _onDeployerUse(ctx):
     pos, dimensionId = tuple(ctx.pos), ctx.dimensionId
+    if transferring(dimensionId, pos):
+        return True
     entity = _controllers.get((dimensionId, pos))
     comp = entity.getComponent(CONTROLLER_COMPONENT) if entity is not None else None
     if comp is None:

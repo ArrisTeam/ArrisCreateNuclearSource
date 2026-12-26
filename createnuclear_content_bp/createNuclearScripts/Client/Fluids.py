@@ -38,11 +38,14 @@ def _fluidAt(camera):
     blockInfo = LocalComps.levelComp("BlockInfo")
     block = blockInfo.GetBlock(cell)
     fluid = LIQUID_BLOCKS.get(block[0]) if block else None
-    if fluid is None:
-        return None
-    above = blockInfo.GetBlock((cell[0], cell[1] + 1, cell[2]))
-    covered = bool(above) and LIQUID_BLOCKS.get(above[0]) == fluid
-    return fluid if camera[1] - cell[1] < liquidHeight(block[1], covered) else None
+    if fluid is not None:
+        above = blockInfo.GetBlock((cell[0], cell[1] + 1, cell[2]))
+        covered = bool(above) and LIQUID_BLOCKS.get(above[0]) == fluid
+        if camera[1] - cell[1] < liquidHeight(block[1], covered):
+            return fluid
+    system = clientApi.GetSystem("ValkyrienBE", "ValkyrienBEClientSystem")
+    read = getattr(system, "GetBodyNuclearFluidAt", None)
+    return read(camera) if read else None
 
 
 def _onFogTick(_args=None):

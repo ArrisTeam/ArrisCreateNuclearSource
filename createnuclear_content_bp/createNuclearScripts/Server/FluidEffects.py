@@ -82,10 +82,14 @@ def _onTick(*_args):
 
 
 def _onEntityInside(args):
-    kind = FluidEffects.KIND_OF_BLOCK.get(args.get("blockName"))
+    touchFluid(args.get("blockName"), args.get("entityId"), mounted=False)
+
+
+def touchFluid(blockName, entityId, mounted=True):
+    """Shared contact for the terrain event and a mounted fluid cell."""
+    kind = FluidEffects.KIND_OF_BLOCK.get(blockName)
     if kind is None:
         return
-    entityId = args.get("entityId")
     if not entityId or not _state.once.first((entityId, kind), _state.ticks) or not isLiving(entityId):
         return
     entityName = compFactory.CreateEngineType(entityId).GetEngineTypeStr()
@@ -106,6 +110,10 @@ def _onEntityInside(args):
         _lavaHurt(entityId, attr)
         return
     _putOut(attr)
+    if mounted:
+        # The engine applies netease:liquid.mob_effects only to world blocks.
+        name, duration, amplifier = FluidEffects.NITROGEN_SLOWNESS
+        compFactory.CreateEffect(entityId).AddEffectToEntity(name, duration, amplifier, False)
     if player and compFactory.CreatePlayer(entityId).isSwimming():
         Advancements.award(entityId, "cryogenic_baptism")
     if _state.freeze.inside(entityId, _state.ticks):
