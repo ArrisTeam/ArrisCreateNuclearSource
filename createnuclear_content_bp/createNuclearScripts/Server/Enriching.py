@@ -181,6 +181,17 @@ def _onEntityInside(args):
     entityId = args.get("entityId")
     if not entityId or name not in (FIRE, CAMPFIRE):
         return
+    if name == CAMPFIRE:
+        dimensionId = compFactory.CreateDimension(entityId).GetEntityDimensionId()
+        if not _campfireLit((args["blockX"], args["blockY"], args["blockZ"]), dimensionId):
+            return
+    touchLitBlock(name, entityId)
+
+
+def touchLitBlock(name, entityId):
+    """Shared after the caller has verified the lit cell in its own block space."""
+    if name not in (FIRE, CAMPFIRE):
+        return
     engineType = compFactory.CreateEngineType(entityId)
     player = engineType.GetEngineTypeStr() == "minecraft:player"
     if player:
@@ -193,8 +204,7 @@ def _onEntityInside(args):
             compFactory.CreateAttr(entityId).SetEntityOnFire(BURN_SECONDS)
         compFactory.CreateHurt(entityId).Hurt(FIRE_DAMAGE, "fire", None, None, False)
         return
-    dimensionId = compFactory.CreateDimension(entityId).GetEntityDimensionId()
-    if _campfireLit((args["blockX"], args["blockY"], args["blockZ"]), dimensionId) and not _hasFrostWalker(entityId):
+    if not _hasFrostWalker(entityId):
         contaminate(entityId, CAMPFIRE_DOSE, CAMPFIRE_DOSE_TICKS)
 
 

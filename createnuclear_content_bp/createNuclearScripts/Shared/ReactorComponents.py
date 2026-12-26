@@ -28,6 +28,7 @@ class CreateNuclearReactorControllerComponent(Component):
     heat = Field(default=0, persistent=True, synced=True)
     active = Field(default=False, persistent=True, synced=True)
     cycle = Field(default="", persistent=True)
+    thermal = Field(default="", persistent=True)
     display = Field(default="", synced=True)
     owner = Field(default="", persistent=True)
     fluidLock = Field(default="", persistent=True)

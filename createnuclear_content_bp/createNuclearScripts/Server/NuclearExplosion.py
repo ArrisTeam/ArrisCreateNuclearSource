@@ -92,8 +92,13 @@ def _onPlayerChangedDimension(args):
 
 
 def detonate(controllerPos, dimensionId, size):
+    detonateAt(NuclearExplosion.origin(controllerPos), dimensionId, size)
+
+
+def detonateAt(origin, dimensionId, size):
+    """A moving controller has already projected the complete local offset."""
     griefing = gameRule("cheat_info", "mob_griefing") and WorldSettings.enabled(Settings.NUKE_BREAKS_BLOCKS)
-    job = _Job(dimensionId, NuclearExplosion.origin(controllerPos), size, griefing)
+    job = _Job(dimensionId, origin, size, griefing)
     _jobs.append(job)
     _save()
     _announceCloud(job)

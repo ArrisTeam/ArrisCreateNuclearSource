@@ -27,9 +27,14 @@ def controllerGoggles(ctx):
     comp = entity.getComponent(CONTROLLER_COMPONENT) if ctx.get("wearingGoggles") and entity is not None else None
     if comp is None:
         return None
-    items, fluids, capacity = ReactorDisplay.decode(comp.display)
-    heat = int(comp.heat or 0)
-    level = ReactorHeat.heatLevel(heat, int(comp.size or 5))
+    return controllerRows(comp.display, comp.heat, comp.size)
+
+
+def controllerRows(display, heat, size):
+    """Format either an ECS component or an authoritative moving-body sample."""
+    items, fluids, capacity = ReactorDisplay.decode(display)
+    heat = int(heat or 0)
+    level = ReactorHeat.heatLevel(heat, int(size or 5))
     rows = [{"label": "", "value": Lang.text(key), "color": "gray"}
             for key in ("createnuclear.gui.gauge.info_header", "createnuclear.gui.reactor_controller.info_header.title")]
     rows.append({"label": "", "value": " %s %s (%s %s)" % (

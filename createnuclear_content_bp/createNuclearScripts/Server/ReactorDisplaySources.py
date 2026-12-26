@@ -10,8 +10,24 @@ LECTERN_TARGET = "create:lectern"
 MONOSPACE, WIDE_MONOSPACE = 7.0, 9.0
 
 
+class _BodyReading(object):
+    def __init__(self, reading):
+        self.assembled, self.size = reading["assembled"], reading["size"]
+        self.active, self.heat, self.pattern = reading["active"], reading["heat"], reading["pattern"]
+        self.inputs = reading["available"], reading["fluid"], reading["amount"]
+
+
 def _controller(ctx):
+    if hasattr(ctx, "host"):
+        read = getattr(ctx.host, "GetBodyReactorReading", None)
+        reference = getattr(ctx, "reference", None)
+        sample = read(reference(ctx.sourcePos())) if read and reference else None
+        return _BodyReading(sample) if sample else None
     return ServerReactor.controllerForPart(ctx.sourcePos(), ctx.dimensionId)
+
+
+def _inputs(comp, dimensionId):
+    return comp.inputs if isinstance(comp, _BodyReading) else readInputs(comp, dimensionId)[:3]
 
 
 def _rodCounts(available):
@@ -25,7 +41,7 @@ def _heat(comp):
 
 
 def _summaryRows(comp, dimensionId, mode, width):
-    available, _fluidName, fluid = readInputs(comp, dimensionId)[:3]
+    available, _fluidName, fluid = _inputs(comp, dimensionId)
     fuel, cooler = _rodCounts(available)
     return Texts.summaryRows(bool(comp.active), int(comp.size or 5), fuel, cooler, fluid, _heat(comp), mode, width)
 
@@ -36,6 +52,7 @@ def _sources(display):
                                                              for mode in modes])
 
     class ReactorStat(display.NumericSingleLineDisplaySource):
+        supportsBodyDisplay = True
         NAME = LABEL = ""
         UNIT = None
 
@@ -66,19 +83,19 @@ def _sources(display):
         UNIT = Texts.text("generic.unit.fluid.value")
 
         def read(self, comp, dimensionId):
-            return readInputs(comp, dimensionId)[2], Texts.fluidCapacity(int(comp.size or 5))
+            return _inputs(comp, dimensionId)[2], Texts.fluidCapacity(int(comp.size or 5))
 
     class Fuel(ReactorStat):
         ID, NAME, LABEL = "createnuclear:fuel", "display_source.fuel", "display_source.reactor.fuel"
 
         def read(self, comp, dimensionId):
-            return _rodCounts(readInputs(comp, dimensionId)[0])[0], Texts.MAX_FUEL
+            return _rodCounts(_inputs(comp, dimensionId)[0])[0], Texts.MAX_FUEL
 
     class Cooler(ReactorStat):
         ID, NAME, LABEL = "createnuclear:cooler", "display_source.cooler", "display_source.reactor.cooler"
 
         def read(self, comp, dimensionId):
-            return _rodCounts(readInputs(comp, dimensionId)[0])[1], Texts.MAX_COOLER
+            return _rodCounts(_inputs(comp, dimensionId)[0])[1], Texts.MAX_COOLER
 
     class ReactorSize(ReactorStat):
         ID, NAME = "createnuclear:reactor_size", "display_source.size"
@@ -90,6 +107,7 @@ def _sources(display):
             return Texts.sizeLine(int(comp.size or 5), ctx.configInt("display_mode"))
 
     class ReactorSummary(display.DisplaySource):
+        supportsBodyDisplay = True
         ID = "createnuclear:reactor_summary"
 
         def getName(self):

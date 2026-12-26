@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 
-import math
-
 from ..CreateSDK.Ecs import System, registerSystem
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Reactor, ReactorBlueprint, ReactorDisplay, ReactorHeat, ReactorInputs, Settings
+from ..Shared.ReactorClock import Clock
 from ..Shared.ReactorComponents import CONTROLLER_COMPONENT, FLUID_INPUT_COMPONENT, decodePositions
 from . import Reactor as ServerReactor
 from . import IrradiatedLand, NuclearExplosion, ReactorAlarms, ReactorFrames, ReactorNotify, ReactorOutputs, WorldSettings
@@ -21,14 +20,9 @@ _states = {}
 _tick = [0]
 
 
-class _RunState(object):
+class _RunState(Clock):
     def __init__(self, comp):
-        self.overheat = ReactorHeat.OverheatController()
-        self.meltdown = ReactorHeat.MeltdownMonitor()
-        self.cycle = ReactorHeat.ConsumptionCycle.decode(comp.cycle)
-        self.fluidBuffer = 0.0
-        self.lastRunHeat = int(comp.heat or 0)
-        self.lastAppliedHeat = 0
+        Clock.__init__(self, comp.cycle, comp.heat, comp.thermal)
         self.exploding = False
         self.rods = None
         self.shown = None
@@ -74,7 +68,12 @@ def readInputs(comp, dimensionId, state=None, gameTick=0):
 
 
 def _inputsAway(comp, dimensionId):
+    # A player can select just a port without selecting its controller.
+    if any(ServerReactor.transferring(dimensionId, pos) for pos in decodePositions(comp.rodInputs)):
+        return True
     for pos in decodePositions(comp.fluidInputs):
+        if ServerReactor.transferring(dimensionId, pos):
+            return True
         if fluidInputAt(dimensionId, pos) is None and (
                 (compFactory.CreateBlockInfo(levelId).GetBlockNew(pos, dimensionId) or {}).get("name") == Reactor.FLUID_INPUT
                 or not ServerReactor.chunkLoaded(pos, dimensionId)):
@@ -92,21 +91,12 @@ def _writeDisplay(comp, available, tanks):
         comp.display = display
 
 
-def _drainFluid(state, fluid, amount, size, tanks):
-    if fluid is None or amount <= 1:
-        return
-    state.fluidBuffer += ReactorHeat.fluidPerTick(ReactorHeat.fluidType(fluid), size)
-    if state.fluidBuffer < 1.0:
-        return
-    need = int(math.floor(state.fluidBuffer))
-    remaining = need
+def _drainFluid(remaining, tanks):
     for tank in tanks:
         if remaining <= 0:
             break
         if tank.fluid and tank.amount > 0:
             remaining -= extractFluid(tank, tank.fluid, min(remaining, int(tank.amount)), quiet=True)
-    if remaining < need:
-        state.fluidBuffer -= need
 
 
 def _consumeRod(comp, dimensionId, item):
@@ -151,33 +141,27 @@ def _run(comp, pos, dimensionId, state, gameTick):
     if state.displayDue(gameTick, fluid):
         _writeDisplay(comp, available, tanks)
         ReactorFrames.update(comp, pos, dimensionId, tanks)
-    fType = ReactorHeat.fluidType(fluid)
-    balance = ReactorHeat.heatBalance(pattern, available) if pattern else (0, 0)
-    running = ReactorHeat.canRun(pattern, available, fluidInputCount, comp.assembled)
-    _setActive(comp, pos, dimensionId, bool(comp.assembled and running))
-    if not running:
-        ReactorOutputs.apply(comp.outputs, dimensionId, 0)
-        if not (pattern and comp.assembled and ReactorHeat.allAvailable(pattern, available)):
-            return 0
-        state.overheat.update(balance, state.lastRunHeat, amount, fType)
-        return ReactorHeat.computeHeat(pattern, available, state.overheat.overHeat)
-    state.overheat.update(balance, state.lastRunHeat, amount, fType)
-    heat = state.lastRunHeat = ReactorHeat.computeHeat(pattern, available, state.overheat.overHeat)
-    _drainFluid(state, fluid, amount, comp.size, tanks)
-    consumed = state.cycle.update(pattern, gameTick % ReactorHeat.CHECK_PATTERN_PERIOD == 0)
+    heat, running, debit, consumed, output = state.advance(
+        pattern, comp.assembled, comp.size, available, fluidInputCount, fluid, amount, comp.outputs, gameTick)
+    _setActive(comp, pos, dimensionId, running)
+    _drainFluid(debit, tanks)
     for item in consumed:
         _consumeRod(comp, dimensionId, item)
     if consumed:
         state.rods = None
     if consumed or gameTick % CYCLE_SAVE_PERIOD == 0:
-        text = state.cycle.encode()
-        if text != comp.cycle:
-            comp.cycle = text
-    if not ReactorHeat.isDanger(heat, comp.size) and comp.outputs:
-        if abs(heat - state.lastAppliedHeat) >= ReactorHeat.RPM_DIVIDER // 2:
-            state.lastAppliedHeat = heat
-        ReactorOutputs.apply(comp.outputs, dimensionId, state.lastAppliedHeat)
+        _checkpoint(comp, state)
+    if output is not None:
+        ReactorOutputs.apply(comp.outputs, dimensionId, output)
     return heat
+
+
+def _checkpoint(comp, state):
+    cycle, thermal = state.cycle.encode(), state.encode()
+    if cycle != comp.cycle:
+        comp.cycle = cycle
+    if thermal != comp.thermal:
+        comp.thermal = thermal
 
 
 def tickController(entity, gameTick):
@@ -185,11 +169,16 @@ def tickController(entity, gameTick):
     if comp is None:
         return
     state = _states.get(entity.id)
+    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+    if ServerReactor.transferring(dimensionId, pos):
+        if state is not None:
+            _checkpoint(comp, state)
+            _states.pop(entity.id, None)
+        return
     if state is None:
         if not (comp.assembled or comp.heat or comp.active or comp.alarms or comp.fluidInputs or comp.outputs):
             return
         state = _states[entity.id] = _RunState(comp)
-    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
     if state.exploding or (comp.assembled and not comp.registeredAt) or _inputsAway(comp, dimensionId):
         return
     heat = int(comp.heat or 0) if comp.pattern else 0

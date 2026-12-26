@@ -31,6 +31,11 @@ def fluidInputAt(dimensionId, pos):
     return _fluidInputs.get((dimensionId, tuple(pos)))
 
 
+def _transferring(dimensionId, pos):
+    from . import Reactor as ServerReactor
+    return ServerReactor.transferring(dimensionId, pos)
+
+
 def _outward(pos, dimensionId):
     states = compFactory.CreateBlockState(levelId).GetBlockStates(tuple(pos), dimensionId) or {}
     return ReactorInputs.outwardFacing(states.get("minecraft:facing_direction"))
@@ -67,7 +72,8 @@ def takeRods(pos, dimensionId, amount, simulate=False):
 
 
 def _rodFace(containerPos, dimensionId, fromDirection):
-    return fromDirection is None or fromDirection == _outward(containerPos, dimensionId)
+    return (not _transferring(dimensionId, containerPos)
+            and (fromDirection is None or fromDirection == _outward(containerPos, dimensionId)))
 
 
 def _funnelHandler(base):
@@ -115,6 +121,8 @@ def _controllerComp(comp):
 def insertFluid(comp, fluid, amount, simulate=False):
     if comp is None or amount <= 0 or not fluid:
         return 0
+    if comp.entity is not None and _transferring(comp.entity.dimensionId, comp.entity.blockPos):
+        return 0
     controller = _controllerComp(comp)
     if controller is False or (controller is not None and controller.fluidLock not in ("", fluid)):
         return 0
@@ -129,6 +137,8 @@ def insertFluid(comp, fluid, amount, simulate=False):
 
 def extractFluid(comp, fluid, amount, simulate=False, quiet=False):
     if comp is None or amount <= 0 or not comp.fluid or (fluid and fluid != comp.fluid):
+        return 0
+    if comp.entity is not None and _transferring(comp.entity.dimensionId, comp.entity.blockPos):
         return 0
     given = min(int(amount), int(comp.amount or 0))
     if given > 0 and not simulate:
@@ -222,7 +232,8 @@ def _onHopperPush(args):
     if not isRodInput:
         return
     outward = _outward(pos, dimensionId)
-    if outward is None or not ReactorInputs.isRod((args.get("itemDict") or {}).get("newItemName")):
+    if (_transferring(dimensionId, pos) or outward is None
+            or not ReactorInputs.isRod((args.get("itemDict") or {}).get("newItemName"))):
         args["cancel"] = True
         return
     offset = _FACE_OFFSETS[outward]
@@ -237,7 +248,8 @@ def _onHopperPush(args):
 
 def _onHopperPull(args):
     isRodInput, pos, dimensionId = _rodInputOf(args)
-    if isRodInput and _outward(pos, dimensionId) != ReactorInputs.FACING_INTS["down"]:
+    if isRodInput and (_transferring(dimensionId, pos)
+                       or _outward(pos, dimensionId) != ReactorInputs.FACING_INTS["down"]):
         args["cancel"] = True
 
 
